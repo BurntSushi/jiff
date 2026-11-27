@@ -119,9 +119,7 @@ impl TzEnv {
     pub fn parse_os_str<O: AsRef<std::ffi::OsStr>>(
         osstr: O,
     ) -> Result<TzEnv, ParseError> {
-        let bytes = crate::util::os_str_bytes(osstr.as_ref())
-            .ok_or(ParseError::from(ParseErrorKind::TzEnvInvalidUtf8))?;
-        TzEnv::parse(bytes)
+        TzEnv::parse(osstr.as_ref().as_encoded_bytes())
     }
 }
 
