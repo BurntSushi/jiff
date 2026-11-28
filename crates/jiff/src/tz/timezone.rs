@@ -347,9 +347,6 @@ impl TimeZone {
 
     /// Returns the system configured time zone, if available.
     ///
-    /// If the system's default time zone could not be determined, or if the
-    /// `tz-system` crate feature is not enabled, then this returns an error.
-    ///
     /// Detection of a system's default time zone is generally heuristic
     /// based and platform specific.
     ///
@@ -359,6 +356,11 @@ impl TimeZone {
     /// what is recommended by [relevant standards such as
     /// freedesktop.org][freedesktop-org-localtime]. Conversely, this routine
     /// is useful if detection of a system's default time zone is critical.
+    ///
+    /// # Errors
+    ///
+    /// If the system's default time zone could not be determined, or if the
+    /// `tz-system` crate feature is not enabled, then this returns an error.
     ///
     /// # Platform behavior
     ///
@@ -405,7 +407,65 @@ impl TimeZone {
         }
         #[cfg(feature = "tz-system")]
         {
-            crate::tz::system::get(crate::tz::db())
+            crate::tz::system::get(crate::tz::db(), None)
+        }
+    }
+
+    /// This is like [`TimeZone::try_system`], except instead of reading the
+    /// `TZ` environment variable, this will use the provided value instead.
+    ///
+    /// The custom environment variable value is an `Option` so that callers
+    /// can simulate what happens when no `TZ` environment variable is set.
+    ///
+    /// The provided value is expected to be in an ASCII-compatible
+    /// encoding. It is supported and encouraged for callers to use
+    /// `OsStr::as_encoded_bytes` if you have an `OsStr`.
+    ///
+    /// # Errors
+    ///
+    /// If the system's default time zone could not be determined, or if the
+    /// `tz-system` crate feature is not enabled, then this returns an error.
+    ///
+    /// # Platform behavior
+    ///
+    /// The platform specific documentation for [`TimeZone::try_system`]
+    /// applies here too, with one change: instead of reading the `TZ`
+    /// environment variable, the provided value is used instead and no
+    /// environment variables are consulted.
+    ///
+    /// Similarly, if `None` is provided, then this routine behaves like
+    /// `TimeZone::try_system` when the `TZ` environment variable is not set.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use jiff::tz::TimeZone;
+    ///
+    /// let tz = TimeZone::try_system_with_tz_env(
+    ///     Some(b"America/New_York"),
+    /// )?;
+    /// assert_eq!(tz.iana_name(), Some("America/New_York"));
+    ///
+    /// // It's also OK to pass POSIX time zone rules:
+    /// let tz = TimeZone::try_system_with_tz_env(
+    ///     Some(b"PST8PDT,M3.2.0,M11.1.0"),
+    /// )?;
+    /// assert_eq!(tz.iana_name(), None);
+    ///
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    #[inline]
+    pub fn try_system_with_tz_env(
+        tz_env_value: Option<&[u8]>,
+    ) -> Result<TimeZone, Error> {
+        #[cfg(not(feature = "tz-system"))]
+        {
+            Err(Error::from(crate::error::CrateFeatureError::TzSystem)
+                .context(E::FailedSystem))
+        }
+        #[cfg(feature = "tz-system")]
+        {
+            crate::tz::system::get(crate::tz::db(), Some(tz_env_value))
         }
     }
 
