@@ -7165,6 +7165,90 @@ mod tests {
         span_eq!(rounded, 3.hours());
     }
 
+    /// Regression test for <https://github.com/BurntSushi/jiff/issues/738>.
+    #[test]
+    fn test_round_relative_zoned_time_negative_day_carry() {
+        let relative = date(2024, 6, 1)
+            .at(0, 0, 0, 0)
+            .to_zoned_datetime(TimeZone::UTC)
+            .unwrap();
+        // Whether 23h30m and 23h50m round away from zero into a whole day.
+        let cases = [
+            (RoundMode::Ceil, [false, false]),
+            (RoundMode::Floor, [true, true]),
+            (RoundMode::Expand, [true, true]),
+            (RoundMode::Trunc, [false, false]),
+            (RoundMode::HalfCeil, [false, true]),
+            (RoundMode::HalfFloor, [true, true]),
+            (RoundMode::HalfExpand, [true, true]),
+            (RoundMode::HalfTrunc, [false, true]),
+            (RoundMode::HalfEven, [true, true]),
+        ];
+        for days in [0, 1] {
+            for (index, minute) in [30, 50].into_iter().enumerate() {
+                let span = -Span::new().days(days).hours(23).minutes(minute);
+                for (mode, carry) in cases {
+                    let expected = if carry[index] {
+                        -(days + 1).days()
+                    } else {
+                        -Span::new().days(days).hours(23)
+                    };
+                    let options = SpanRound::new()
+                        .largest(Unit::Day)
+                        .smallest(Unit::Hour)
+                        .mode(mode);
+                    span_eq!(
+                        span.round(options.relative(relative.datetime()))
+                            .unwrap(),
+                        expected,
+                        "civil {span}, {mode:?}",
+                    );
+                    span_eq!(
+                        span.round(options.relative(&relative)).unwrap(),
+                        expected,
+                        "zoned {span}, {mode:?}",
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_round_relative_zoned_time_negative_day_carry_units() {
+        let relative = date(2024, 6, 1)
+            .at(0, 0, 0, 0)
+            .to_zoned_datetime(TimeZone::UTC)
+            .unwrap();
+        let cases = [
+            (Unit::Hour, 1),
+            (Unit::Minute, 1),
+            (Unit::Second, 1),
+            (Unit::Millisecond, 1),
+            (Unit::Microsecond, 1),
+            (Unit::Nanosecond, 2),
+        ];
+        for days in [0, 1] {
+            let span = -Span::new()
+                .days(days)
+                .hours(23)
+                .minutes(59)
+                .seconds(59)
+                .nanoseconds(999_999_999);
+            for (unit, increment) in cases {
+                let options = SpanRound::new()
+                    .largest(Unit::Day)
+                    .smallest(unit)
+                    .increment(increment)
+                    .mode(RoundMode::Expand);
+                span_eq!(
+                    span.round(options.relative(&relative)).unwrap(),
+                    -(days + 1).days(),
+                    "{span}, {unit:?}, increment {increment}",
+                );
+            }
+        }
+    }
+
     #[test]
     fn test_round_relative_day_time() {
         let span = 2756.hours();
