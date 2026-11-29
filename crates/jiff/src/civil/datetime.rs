@@ -4413,6 +4413,38 @@ mod tests {
 
     use super::*;
 
+    /// Regression test for <https://github.com/BurntSushi/jiff/issues/739>.
+    #[test]
+    fn add_large_duration() {
+        let start = date(-6030, 1, 1).at(0, 0, 0, 0);
+        let end = date(2000, 1, 1).at(0, 0, 0, 0);
+        let duration = SignedDuration::from_hours(2_932_897 * 24);
+        assert_eq!(start.checked_add(duration).unwrap(), end);
+        assert_eq!(end.checked_sub(duration).unwrap(), start);
+        assert_eq!(start.checked_add((2_932_897 * 24).hours()).unwrap(), end);
+
+        let duration = DateTime::MIN.duration_until(DateTime::MAX);
+        assert_eq!(
+            DateTime::MIN.checked_add(duration).unwrap(),
+            DateTime::MAX
+        );
+        assert_eq!(
+            DateTime::MAX.checked_sub(duration).unwrap(),
+            DateTime::MIN
+        );
+        assert_eq!(
+            DateTime::MIN.checked_add(duration.unsigned_abs()).unwrap(),
+            DateTime::MAX,
+        );
+        assert_eq!(
+            DateTime::MAX.checked_sub(duration.unsigned_abs()).unwrap(),
+            DateTime::MIN,
+        );
+        let too_large = duration + SignedDuration::from_nanos(1);
+        assert!(DateTime::MIN.checked_add(too_large).is_err());
+        assert!(DateTime::MAX.checked_sub(too_large).is_err());
+    }
+
     #[test]
     fn from_temporal_docs() {
         let dt = DateTime::from_parts(
