@@ -2818,11 +2818,15 @@ impl ZonedDateTime {
         other: A,
     ) -> Result<Span, Error> {
         let args: ZonedDateTimeDifference = other.into();
-        let span = -args.until_with_largest_unit(self)?;
+        let span = args.until_with_largest_unit(self)?;
         if args.rounding_may_change_span() {
-            span.round(args.round.relative(self))
+            // Keep calendar arithmetic in the direction from self to other.
+            // Negating before rounding can measure a different calendar day,
+            // including one skipped entirely by a time zone transition.
+            span.round(args.round.negate_rounding_mode().relative(self))
+                .map(|span| -span)
         } else {
-            Ok(span)
+            Ok(-span)
         }
     }
 
@@ -6225,13 +6229,93 @@ mod tests {
     use alloc::string::ToString;
 
     use crate::{
-        ToSpan,
+        RoundMode, ToSpan,
         civil::{date, datetime},
         span::span_eq,
         tz,
     };
 
     use super::*;
+
+    /// Regression test for <https://github.com/BurntSushi/jiff/issues/735>.
+    #[test]
+    fn since_rounds_across_skipped_day() {
+        if crate::tz::db().is_definitively_empty() {
+            return;
+        }
+
+        let modes = [
+            (RoundMode::Ceil, [0, 0, 0]),
+            (RoundMode::Floor, [1, 1, 1]),
+            (RoundMode::Expand, [1, 1, 1]),
+            (RoundMode::Trunc, [0, 0, 0]),
+            (RoundMode::HalfCeil, [0, 0, 1]),
+            (RoundMode::HalfFloor, [0, 1, 1]),
+            (RoundMode::HalfExpand, [0, 1, 1]),
+            (RoundMode::HalfTrunc, [0, 0, 1]),
+            (RoundMode::HalfEven, [0, 0, 1]),
+        ];
+        for (zone, first, second) in [
+            ("Pacific/Kwajalein", date(1993, 8, 22), date(1993, 8, 23)),
+            ("Pacific/Apia", date(2011, 12, 31), date(2012, 1, 1)),
+            ("Pacific/Fakaofo", date(2011, 12, 31), date(2012, 1, 1)),
+        ] {
+            let a = first.at(1, 0, 0, 0).in_tz(zone).unwrap();
+            for (index, minute) in [17, 30, 43].into_iter().enumerate() {
+                let b = second.at(1, minute, 0, 0).in_tz(zone).unwrap();
+                let options = ZonedDateTimeDifference::new(&b)
+                    .largest(Unit::Day)
+                    .smallest(Unit::Hour);
+                span_eq!(a.since(options).unwrap(), -1.day());
+                for largest in [Unit::Day, Unit::Week, Unit::Month, Unit::Year]
+                {
+                    for (mode, hours) in modes {
+                        let options = options.largest(largest).mode(mode);
+                        span_eq!(
+                            a.since(options).unwrap(),
+                            -1.day().hours(hours[index]),
+                            "{a} since {b}, {largest:?}, {mode:?}",
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn since_rounds_across_midnight() {
+        let a = date(2024, 1, 1)
+            .at(1, 0, 0, 0)
+            .to_zoned_datetime(TimeZone::UTC)
+            .unwrap();
+        let b = date(2024, 1, 2)
+            .at(0, 30, 0, 0)
+            .to_zoned_datetime(TimeZone::UTC)
+            .unwrap();
+        let cases = [
+            (RoundMode::Ceil, 1.day(), -23.hours()),
+            (RoundMode::Floor, 23.hours(), -1.day()),
+            (RoundMode::Expand, 1.day(), -1.day()),
+            (RoundMode::Trunc, 23.hours(), -23.hours()),
+            (RoundMode::HalfCeil, 1.day(), -23.hours()),
+            (RoundMode::HalfFloor, 23.hours(), -1.day()),
+            (RoundMode::HalfExpand, 1.day(), -1.day()),
+            (RoundMode::HalfTrunc, 23.hours(), -23.hours()),
+            (RoundMode::HalfEven, 1.day(), -1.day()),
+        ];
+        for (mode, positive, negative) in cases {
+            let options = ZonedDateTimeDifference::new(&a)
+                .largest(Unit::Day)
+                .smallest(Unit::Hour)
+                .mode(mode);
+            span_eq!(b.since(options).unwrap(), positive, "{mode:?}");
+            let options = ZonedDateTimeDifference::new(&b)
+                .largest(Unit::Day)
+                .smallest(Unit::Hour)
+                .mode(mode);
+            span_eq!(a.since(options).unwrap(), negative, "{mode:?}");
+        }
+    }
 
     #[test]
     fn until_with_largest_unit() {
