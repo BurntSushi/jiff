@@ -506,6 +506,7 @@ impl Timestamp {
     /// );
     /// ```
     #[inline]
+    #[track_caller]
     pub const fn constant(second: i64, nanosecond: i32) -> Timestamp {
         let dur = constant::unwrapr!(
             JTimestamp::new(second, nanosecond),

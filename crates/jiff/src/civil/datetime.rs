@@ -372,6 +372,7 @@ impl DateTime {
     /// assert_eq!(dt.nanosecond(), 789);
     /// ```
     #[inline]
+    #[track_caller]
     pub const fn constant(
         year: i16,
         month: i8,

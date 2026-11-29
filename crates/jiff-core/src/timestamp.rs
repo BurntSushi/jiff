@@ -89,6 +89,7 @@ impl Timestamp {
     /// `Timestamp::new` would return an error. This can be more convenient in
     /// a `const` context where unwrapping a `Result` is not ergonomic.
     #[inline]
+    #[track_caller]
     pub const fn constant(second: i64, nanosecond: i32) -> Timestamp {
         unwrapr!(Timestamp::new(second, nanosecond), "invalid timestamp")
     }
