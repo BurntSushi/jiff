@@ -167,9 +167,7 @@ impl<const ARRAY_CAPACITY_MAX: usize> SmallStr<ARRAY_CAPACITY_MAX> {
     /// If the string exceeds the maximum capacity, then this routine panics.
     #[inline]
     pub const fn array(s: &str) -> SmallStr<ARRAY_CAPACITY_MAX> {
-        // MSRV(1.83): We can use `unwrap()` in a const context, so this
-        // routine isn't as necessary. But it's still nice.
-        let Some(astr) = ArrayStr::new(s) else { panic!("string too big") };
+        let astr = ArrayStr::new(s).expect("string too big");
         let kind = SmallStrKind::Array(astr);
         SmallStr { kind }
     }

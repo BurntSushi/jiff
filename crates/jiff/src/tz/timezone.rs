@@ -2424,11 +2424,10 @@ mod repr {
     ///   (Allocating for TZif at runtime is the intended common case, and
     ///   corresponds to reading `/usr/share/zoneinfo` entries.)
     ///
-    /// We achieve this through pointer tagging and careful use of a strict
-    /// provenance polyfill (because of MSRV). We use the lower 4 bits of a
-    /// pointer to indicate which variant we have. This is sound because we
-    /// require all types that we allocate for to have a minimum alignment of
-    /// 8 bytes.
+    /// We achieve this through pointer tagging and careful use of strict
+    /// provenance. We use the lower 4 bits of a pointer to indicate which
+    /// variant we have. This is sound because we require all types that we
+    /// allocate for to have a minimum alignment of 8 bytes.
     pub(super) struct Repr {
         ptr: *const u8,
     }
