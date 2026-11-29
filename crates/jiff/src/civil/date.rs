@@ -306,6 +306,7 @@ impl Date {
     /// assert_eq!(d.day(), 29);
     /// ```
     #[inline]
+    #[track_caller]
     pub const fn constant(year: i16, month: i8, day: i8) -> Date {
         Date::from_jcore(constant::unwrapr!(
             JDate::new(year, month, day),
@@ -1223,6 +1224,7 @@ impl Date {
     /// );
     /// ```
     #[inline]
+    #[track_caller]
     pub const fn at(
         self,
         hour: i8,
