@@ -46,6 +46,32 @@ impl<'a> defmt::Format for TimeZoneFormatter<'a> {
 mod tests {
     use super::*;
 
+    /// Regression test for <https://github.com/BurntSushi/jiff/issues/746>.
+    #[test]
+    fn all_year_dst() {
+        for (spec, offset, abbreviation) in [
+            ("XXX3EDT4,0/0,J365/23", crate::tz::offset(-4), "EDT"),
+            ("XXX-2<+01>-1,0/0,J365/23", crate::tz::offset(1), "+01"),
+        ] {
+            let tz = crate::tz::TimeZone::posix(spec).unwrap();
+            for input in [
+                "2030-01-01T02:00Z",
+                "2030-07-01T00:00Z",
+                "2087-12-31T23:59:59.999999999Z",
+                "2088-12-31T23:59:59.999999999Z",
+            ] {
+                let ts = input.parse().unwrap();
+                let info = tz.to_offset_info(ts);
+                assert_eq!(info.offset(), offset, "{spec}: {ts}");
+                assert_eq!(info.abbreviation(), abbreviation);
+                assert!(info.dst().is_dst());
+                assert_eq!(tz.to_offset(ts), offset);
+                assert!(tz.preceding(ts).next().is_none());
+                assert!(tz.following(ts).next().is_none());
+            }
+        }
+    }
+
     /// Assert that converting the TZ back to a string matches what we got. In
     /// the original version of the POSIX TZ parser, we were very meticulous
     /// about capturing the exact AST of the time zone. But I've since
