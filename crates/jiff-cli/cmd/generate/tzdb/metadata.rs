@@ -162,12 +162,11 @@ impl Metadata {
             writeln!(out, "    }}),")?;
         }
         writeln!(out, "];\n")?;
-        // Option::unwrap isn't const on Jiff's MSRV.
         writeln!(out, "const fn country(code: &str) -> ArrayStr<2> {{")?;
-        writeln!(out, "    match ArrayStr::new(code) {{")?;
-        writeln!(out, "        Some(country) => country,")?;
-        writeln!(out, "        None => panic!(\"invalid country code\"),")?;
-        writeln!(out, "    }}")?;
+        writeln!(
+            out,
+            "    ArrayStr::new(code).expect(\"invalid country code\")"
+        )?;
         writeln!(out, "}}")?;
         Ok(())
     }
