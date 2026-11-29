@@ -1,13 +1,9 @@
 #!/usr/bin/env bash
 
-execute=
-if [ $1 = execute ]; then
-  execute=" --execute"
-elif [ $1 != dry-run ]; then
-  echo "Usage: $(basename "$0") <execute | dry-run> crate ..." >&2
+if [ $# -le 1 ]; then
+  echo "Usage: $(basename "$0") <level-or-version> crate ..." >&2
   exit 1
 fi
-shift
 
 level_or_version="$1"
 shift
@@ -21,4 +17,4 @@ for crate; do
   fi
 done
 
-cargo release version --no-confirm "$level_or_version" ${packages}${execute}
+cargo release version --execute --no-confirm "$level_or_version" ${packages}
