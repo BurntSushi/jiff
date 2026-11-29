@@ -1144,12 +1144,27 @@ impl SignedDuration {
         self,
         rhs: SignedDuration,
     ) -> Option<SignedDuration> {
-        let Some(rhs) = rhs.checked_neg() else { return None };
+        let rhs = match rhs.checked_neg() {
+            Some(rhs) => rhs,
+            None => {
+                // Negating i64::MIN seconds overflows, but subtracting it
+                // might not. Compute `(self + 1s) + -(rhs + 1s)` instead.
+                // If `self + 1s` overflows, the final difference must too.
+                let Some(lhs) = self.checked_add(SignedDuration::from_secs(1))
+                else {
+                    return None;
+                };
+                return lhs.checked_add(SignedDuration::new_unchecked(
+                    i64::MAX,
+                    -rhs.nanos,
+                ));
+            }
+        };
         self.checked_add(rhs)
     }
 
-    /// Add two signed durations together. If overflow occurs, then arithmetic
-    /// saturates.
+    /// Subtract one signed duration from another. If overflow occurs, then
+    /// arithmetic saturates.
     ///
     /// # Example
     ///
@@ -3121,6 +3136,66 @@ mod tests {
         assert_eq!(None, add((i64::MIN, 0), (-1, 0)));
         assert_eq!(None, add((i64::MAX, 1), (0, 999_999_999)));
         assert_eq!(None, add((i64::MIN, -1), (0, -999_999_999)));
+    }
+
+    /// Regression test for <https://github.com/BurntSushi/jiff/issues/736>.
+    #[test]
+    fn sub_min_seconds() {
+        const MIN_SECS: SignedDuration = SignedDuration::from_secs(i64::MIN);
+        const DIFF: Option<SignedDuration> = MIN_SECS.checked_sub(MIN_SECS);
+        assert_eq!(DIFF, Some(SignedDuration::ZERO));
+        assert_eq!(
+            SignedDuration::new(0, -1).checked_sub(MIN_SECS),
+            Some(SignedDuration::MAX),
+        );
+        assert_eq!(MIN_SECS.saturating_sub(MIN_SECS), SignedDuration::ZERO);
+        assert_eq!(MIN_SECS - MIN_SECS, SignedDuration::ZERO);
+        let mut duration = MIN_SECS;
+        duration -= MIN_SECS;
+        assert_eq!(duration, SignedDuration::ZERO);
+    }
+
+    #[test]
+    fn sub_limits() {
+        let seconds =
+            [i64::MIN, i64::MIN + 1, -1, 0, 1, i64::MAX - 1, i64::MAX];
+        let nanos =
+            [-999_999_999, -500_000_000, -1, 0, 1, 500_000_000, 999_999_999];
+        for secs1 in seconds {
+            for nanos1 in nanos {
+                let lhs = SignedDuration::new(secs1, nanos1);
+                for secs2 in seconds {
+                    for nanos2 in nanos {
+                        let rhs = SignedDuration::new(secs2, nanos2);
+                        let diff = lhs.as_nanos() - rhs.as_nanos();
+                        let expected =
+                            SignedDuration::try_from_nanos_i128(diff);
+                        assert_eq!(
+                            lhs.checked_sub(rhs),
+                            expected,
+                            "{lhs:?} - {rhs:?}",
+                        );
+                        if let Some(expected) = expected {
+                            assert_eq!(lhs.saturating_sub(rhs), expected);
+                            assert_eq!(lhs - rhs, expected);
+                            let mut duration = lhs;
+                            duration -= rhs;
+                            assert_eq!(duration, expected);
+                        } else if diff < 0 {
+                            assert_eq!(
+                                lhs.saturating_sub(rhs),
+                                SignedDuration::MIN,
+                            );
+                        } else {
+                            assert_eq!(
+                                lhs.saturating_sub(rhs),
+                                SignedDuration::MAX,
+                            );
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /// # `serde` deserializer compatibility test
