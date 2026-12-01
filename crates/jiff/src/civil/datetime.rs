@@ -2036,11 +2036,15 @@ impl DateTime {
         other: A,
     ) -> Result<Span, Error> {
         let args: DateTimeDifference = other.into();
-        let span = -args.until_with_largest_unit(self)?;
+        let span = args.until_with_largest_unit(self)?;
         if args.rounding_may_change_span() {
-            span.round(args.round.relative(self))
+            // Keep calendar arithmetic in the direction from self to other.
+            // Negating before rounding measures a different calendar
+            // interval, since months and years vary in length.
+            span.round(args.round.negate_rounding_mode().relative(self))
+                .map(|span| -span)
         } else {
-            Ok(span)
+            Ok(-span)
         }
     }
 
@@ -4586,6 +4590,51 @@ mod tests {
         let later = date(2024, 5, 9).at(3, 0, 0, 0);
         let earlier = date(2024, 5, 10).at(2, 0, 0, 0);
         span_eq!(later.since(earlier).unwrap(), -23.hours());
+    }
+
+    // `since` must round the span from `self` to `other`, not its negation.
+    // The expected values match Temporal.
+    #[test]
+    fn since_rounds_in_direction_of_other() {
+        use crate::RoundMode;
+
+        // Going back 29 days from 2024-03-02 is exactly one month, so
+        // rounding the negated span gives `-1mo`.
+        let x = date(2024, 3, 2).at(0, 0, 0, 0);
+        let y = date(2024, 3, 31).at(0, 0, 0, 0);
+        span_eq!(x.since((Unit::Month, y)).unwrap(), -29.days());
+        let options = DateTimeDifference::new(y)
+            .largest(Unit::Month)
+            .smallest(Unit::Second);
+        span_eq!(x.since(options).unwrap(), -29.days());
+
+        // Rounding the negated span would overflow the maximum datetime.
+        let options = DateTimeDifference::new(date(9999, 3, 4).at(0, 0, 0, 0))
+            .largest(Unit::Month)
+            .smallest(Unit::Month);
+        span_eq!(
+            date(9999, 8, 31).at(0, 0, 0, 0).since(options).unwrap(),
+            5.months(),
+        );
+
+        // `Ceil` and `Floor` also check that the rounding mode is negated.
+        let cases = [
+            (RoundMode::Ceil, 0, 1),
+            (RoundMode::Floor, -1, 0),
+            (RoundMode::Expand, -1, 1),
+            (RoundMode::Trunc, 0, 0),
+        ];
+        for (mode, x_since_y, y_since_x) in cases {
+            let since = |dt1: DateTime, dt2: DateTime| {
+                let options = DateTimeDifference::new(dt2)
+                    .largest(Unit::Month)
+                    .smallest(Unit::Month)
+                    .mode(mode);
+                dt1.since(options).unwrap()
+            };
+            span_eq!(since(x, y), x_since_y.months(), "{mode:?}");
+            span_eq!(since(y, x), y_since_x.months(), "{mode:?}");
+        }
     }
 
     #[test]
