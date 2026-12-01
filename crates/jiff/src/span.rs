@@ -6066,21 +6066,9 @@ impl<'a> Relative<'a> {
                 RelativeSpanKind::ZonedDateTime { start, end }
             }
         };
-        let relspan = kind.into_relative_span(largest)?;
-        if !span.get_sign().is_zero()
-            && !relspan.span.get_sign().is_zero()
-            && span.get_sign() != relspan.span.get_sign()
-        {
-            // I haven't quite figured out when this case is hit. I think it's
-            // actually impossible right? Balancing a duration should not flip
-            // the sign.
-            //
-            // ref: https://github.com/fullcalendar/temporal-polyfill/blob/9e001042864394247181d1a5d591c18057ce32d2/packages/temporal-polyfill/src/internal/durationMath.ts#L236-L238
-            unreachable!(
-                "balanced span should have same sign as original span"
-            )
-        }
-        Ok(relspan)
+        // Resolving calendar units across a gap or fold longer than a day can
+        // reverse the span's sign. Balance using the resulting instants.
+        kind.into_relative_span(largest)
     }
 
     /// Rounds the given span using the given rounding configuration.
@@ -6894,6 +6882,36 @@ mod tests {
         }
         let opts = SpanRound::new().smallest(Unit::Hour).largest(Unit::Day);
         span_eq!(Span::new().round(opts.relative(&zdt)).unwrap(), Span::new());
+    }
+
+    /// Regression test for <https://github.com/BurntSushi/jiff/issues/761>.
+    #[cfg(feature = "alloc")]
+    #[test]
+    fn test_relative_span_changes_sign() {
+        let tz = TimeZone::posix("EST+13EDT-13,M3.2.0,M11.1.0").unwrap();
+        for (second, span, hours) in [
+            // Subtracting a day across the spring gap moves forward.
+            (1_710_082_800, -1.day(), 2),
+            // Adding a day across the autumn fold moves backward.
+            (1_730_552_400, 1.day(), -2),
+        ] {
+            let relative = Timestamp::from_second(second)
+                .unwrap()
+                .to_zoned_datetime(tz.clone());
+            let end = relative.checked_add(span).unwrap();
+            let duration = SignedDuration::from_hours(hours);
+            assert_eq!(relative.duration_until(&end), duration);
+
+            let rounded =
+                span.round(SpanRound::new().relative(&relative)).unwrap();
+            span_eq!(rounded, hours.hours());
+            assert_eq!(relative.checked_add(rounded).unwrap(), end);
+            assert_eq!(span.to_duration(&relative).unwrap(), duration);
+            assert_eq!(
+                span.total((Unit::Hour, &relative)).unwrap(),
+                hours as f64
+            );
+        }
     }
 
     /// Regression test for <https://github.com/BurntSushi/jiff/issues/735>.
