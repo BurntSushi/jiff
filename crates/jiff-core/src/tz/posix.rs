@@ -334,7 +334,7 @@ impl TimeZone {
 
         let dt = timestamp.to_datetime(Offset::UTC);
         self.dst_info_utc(dt.date().year())
-            .filter(|dst_info| dst_info.in_dst(dt))
+            .filter(|dst_info| self.in_dst_utc(dt, dst_info))
             .map(|dst_info| dst_info.offset())
             .unwrap_or_else(|| self.std_offset)
     }
@@ -356,7 +356,7 @@ impl TimeZone {
 
         let dt = timestamp.to_datetime(Offset::UTC);
         self.dst_info_utc(dt.date().year())
-            .filter(|dst_info| dst_info.in_dst(dt))
+            .filter(|dst_info| self.in_dst_utc(dt, dst_info))
             .map(|dst_info| OffsetInfo {
                 offset: dst_info.offset(),
                 abbreviation: dst_info.dst.abbrev.clone(),
@@ -477,6 +477,9 @@ impl TimeZone {
         if dst_info.all_year {
             return None;
         }
+        if dst_info.needs_neighbor_years() {
+            return self.transition_with_neighbor_years(dt, true);
+        }
         let (earlier, later) = dst_info.ordered();
         let (prev, dst_info) = if dt > later {
             (later, dst_info)
@@ -512,6 +515,9 @@ impl TimeZone {
         if dst_info.all_year {
             return None;
         }
+        if dst_info.needs_neighbor_years() {
+            return self.transition_with_neighbor_years(dt, false);
+        }
         let (earlier, later) = dst_info.ordered();
         let (next, dst_info) = if dt < earlier {
             (earlier, dst_info)
@@ -537,6 +543,50 @@ impl TimeZone {
         };
         let info = OffsetInfo { offset, abbreviation, dst };
         Some(Transition { timestamp, info })
+    }
+
+    /// A transition near a year boundary can belong to a neighboring rule
+    /// year. Compare actual UTC instants in that case.
+    fn in_dst_utc(&self, dt: DateTime, info: &DstInfo<'_>) -> bool {
+        if info.all_year || !info.needs_neighbor_years() {
+            return info.in_dst(dt);
+        }
+        self.dst_info_utc_neighbors(dt.date().year())
+            .flat_map(|info| [(info.start, true), (info.end, false)])
+            .filter(|(at, _)| *at <= dt)
+            // With coincident events, the later rule year wins. Within the
+            // same rule year, an end wins over a start (empty DST).
+            .max_by_key(|(at, _)| *at)
+            .map_or_else(|| info.in_dst(dt), |(_, in_dst)| in_dst)
+    }
+
+    fn transition_with_neighbor_years(
+        &self,
+        dt: DateTime,
+        previous: bool,
+    ) -> Option<Transition> {
+        let transitions = self
+            .dst_info_utc_neighbors(dt.date().year())
+            .flat_map(|info| [info.start, info.end]);
+        let transition = if previous {
+            transitions.filter(|&at| at < dt).max()?
+        } else {
+            transitions.filter(|&at| at > dt).min()?
+        };
+        let timestamp = transition.to_timestamp(Offset::UTC).ok()?;
+        let info = self.to_offset_info(timestamp);
+        Some(Transition { timestamp, info })
+    }
+
+    /// Check two rule years on either side, since both transitions from the
+    /// adjacent rule year can fall on the same side of the query.
+    fn dst_info_utc_neighbors(
+        &self,
+        year: i16,
+    ) -> impl Iterator<Item = DstInfo<'_>> {
+        let first = (year - 2).max(Date::MIN.year());
+        let last = (year + 2).min(Date::MAX.year());
+        (first..=last).filter_map(|year| self.dst_info_utc(year))
     }
 
     /// Returns the range in which DST occurs.
@@ -629,11 +679,8 @@ impl DayTime {
     /// UTC time, the offset (standard or DST) corresponding to this time
     /// spec should be given.
     ///
-    /// The datetime returned is guaranteed to have a year component equal
-    /// to the year given. This guarantee is upheld even when the datetime
-    /// specification (combined with the offset) would extend past the end of
-    /// the year (or before the start of the year). In this case, the maximal
-    /// (or minimal) datetime for the given year is returned.
+    /// The transition time and offset can put the result in an adjacent year.
+    /// Results outside the civil datetime range are saturated to its bounds.
     fn to_datetime(&self, year: i16, offset: Offset) -> DateTime {
         let mkmin =
             || DateTime::from_parts(Date::new(year, 1, 1).unwrap(), Time::MIN);
@@ -653,15 +700,9 @@ impl DayTime {
         let Ok(date) = date.checked_add(days) else {
             return if offset < 0 { mkmin() } else { mkmax() };
         };
-        if date.year() < year {
-            mkmin()
-        } else if date.year() > year {
-            mkmax()
-        } else {
-            // OK because we just did modulo 86400 above.
-            let time = TimeSecond::new(second).unwrap().to_time();
-            DateTime::from_parts(date, time)
-        }
+        // OK because we just did modulo 86400 above.
+        let time = TimeSecond::new(second).unwrap().to_time();
+        DateTime::from_parts(date, time)
     }
 }
 
@@ -763,6 +804,14 @@ struct DstInfo<'a> {
 }
 
 impl<'a> DstInfo<'a> {
+    /// Transition times and offsets can shift a rule by less than nine days,
+    /// and its date varies by at most a week between years. UTC transitions
+    /// in February through November therefore cannot cross a year boundary.
+    fn needs_neighbor_years(&self) -> bool {
+        matches!(self.start.date().month(), 1 | 12)
+            || matches!(self.end.date().month(), 1 | 12)
+    }
+
     /// Returns true if and only if the given civil datetime ought to be
     /// considered in DST.
     fn in_dst(&self, utc_dt: DateTime) -> bool {
@@ -3347,7 +3396,7 @@ mod tests {
         let dst_info = DstInfo {
             dst: tz.dst.as_ref().unwrap(),
             start: date(2024, 1, 1).at(0, 0, 0, 0),
-            end: date(2024, 12, 31).at(23, 59, 59, 999_999_999),
+            end: date(2025, 1, 1).at(0, 0, 0, 0),
             all_year: true,
         };
         assert_eq!(tz.dst_info_utc(2024), Some(dst_info));
@@ -3368,7 +3417,7 @@ mod tests {
         let tz = posix_time_zone("XXX-2<+01>-1,0/0,J365/23");
         let dst_info = DstInfo {
             dst: tz.dst.as_ref().unwrap(),
-            start: date(2087, 1, 1).at(0, 0, 0, 0),
+            start: date(2086, 12, 31).at(22, 0, 0, 0),
             end: date(2087, 12, 31).at(22, 0, 0, 0),
             all_year: true,
         };
@@ -3533,7 +3582,7 @@ mod tests {
         );
         assert_eq!(
             to_datetime(&tz.rule().end, 2024),
-            date(2024, 12, 31).at(23, 59, 59, 999_999_999),
+            date(2025, 1, 1).at(1, 0, 0, 0),
         );
 
         let tz = posix_time_zone("XXX3EDT4,0/0,J365/23");
@@ -3559,11 +3608,11 @@ mod tests {
         let tz = posix_time_zone("XXX3EDT4,J1/-167:59:59,J365/167:59:59");
         assert_eq!(
             to_datetime(&tz.rule().start, 2024),
-            date(2024, 1, 1).at(0, 0, 0, 0),
+            date(2023, 12, 25).at(0, 0, 1, 0),
         );
         assert_eq!(
             to_datetime(&tz.rule().end, 2024),
-            date(2024, 12, 31).at(23, 59, 59, 999_999_999),
+            date(2025, 1, 6).at(23, 59, 59, 0),
         );
     }
 

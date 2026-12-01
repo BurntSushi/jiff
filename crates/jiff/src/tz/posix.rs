@@ -46,6 +46,29 @@ impl<'a> defmt::Format for TimeZoneFormatter<'a> {
 mod tests {
     use super::*;
 
+    /// Regression test for <https://github.com/BurntSushi/jiff/issues/747>.
+    #[test]
+    fn transition_in_adjacent_utc_year() {
+        let tz = crate::tz::TimeZone::posix("STD-10DST,J1/0,J60/0").unwrap();
+        let start = "2025-07-01T00:00Z".parse().unwrap();
+        let expected = "2025-12-31T14:00:00Z".parse().unwrap();
+        let next = tz.following(start).next().unwrap();
+        assert_eq!(next.timestamp(), expected);
+        assert_eq!(next.offset(), crate::tz::offset(11));
+        assert_eq!(next.abbreviation(), "DST");
+
+        let before = expected - crate::SignedDuration::from_nanos(1);
+        assert_eq!(tz.to_offset(before), crate::tz::offset(10));
+        assert_eq!(tz.to_offset(expected), crate::tz::offset(11));
+
+        let after = "2025-12-31T20:00Z".parse().unwrap();
+        let info = tz.to_offset_info(after);
+        assert_eq!(info.offset(), crate::tz::offset(11));
+        assert_eq!(info.abbreviation(), "DST");
+        assert!(info.dst().is_dst());
+        assert_eq!(tz.preceding(after).next().unwrap().timestamp(), expected);
+    }
+
     /// Regression test for <https://github.com/BurntSushi/jiff/issues/746>.
     #[test]
     fn all_year_dst() {
