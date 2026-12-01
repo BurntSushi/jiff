@@ -1666,11 +1666,15 @@ impl Date {
         other: A,
     ) -> Result<Span, Error> {
         let args: DateDifference = other.into();
-        let span = -args.since_with_largest_unit(self)?;
+        let span = args.since_with_largest_unit(self)?;
         if args.rounding_may_change_span() {
-            span.round(args.round.relative(self))
+            // Keep calendar arithmetic in the direction from self to other.
+            // Negating before rounding measures a different calendar
+            // interval, since months and years vary in length.
+            span.round(args.round.negate_rounding_mode().relative(self))
+                .map(|span| -span)
         } else {
-            Ok(span)
+            Ok(-span)
         }
     }
 
@@ -3669,6 +3673,57 @@ mod tests {
         span_eq!(span, 144.days());
         let span = d2.since((Unit::Day, d1)).unwrap();
         span_eq!(span, -144.days());
+    }
+
+    // `since` must round the span from `self` to `other`, not its negation.
+    // The expected values match Temporal.
+    #[test]
+    fn since_rounds_in_direction_of_other() {
+        use crate::RoundMode;
+
+        // Temporal.PlainDate.from("2024-12-31").since("2024-03-31", {
+        //   largestUnit: "month", smallestUnit: "day",
+        //   roundingIncrement: 2, roundingMode: "floor",
+        // })
+        // // => P9M
+        let options = DateDifference::new(date(2024, 3, 31))
+            .largest(Unit::Month)
+            .smallest(Unit::Day)
+            .increment(2)
+            .mode(RoundMode::Floor);
+        span_eq!(date(2024, 12, 31).since(options).unwrap(), 9.months());
+
+        // Rounding the negated span would overflow the maximum date.
+        let options = DateDifference::new(date(9999, 3, 4))
+            .largest(Unit::Month)
+            .smallest(Unit::Month);
+        span_eq!(date(9999, 8, 31).since(options).unwrap(), 5.months());
+        let options = DateDifference::new(date(-9999, 8, 31))
+            .largest(Unit::Month)
+            .smallest(Unit::Month);
+        span_eq!(date(-9999, 3, 4).since(options).unwrap(), -5.months());
+
+        // Going back 29 days from 2024-03-02 is exactly one month, so
+        // rounding the negated span gives a different answer. `Ceil` and
+        // `Floor` also check that the rounding mode is negated.
+        let (x, y) = (date(2024, 3, 2), date(2024, 3, 31));
+        let cases = [
+            (RoundMode::Ceil, 0, 1),
+            (RoundMode::Floor, -1, 0),
+            (RoundMode::Expand, -1, 1),
+            (RoundMode::Trunc, 0, 0),
+        ];
+        for (mode, x_since_y, y_since_x) in cases {
+            let since = |d1: Date, d2: Date| {
+                let options = DateDifference::new(d2)
+                    .largest(Unit::Month)
+                    .smallest(Unit::Month)
+                    .mode(mode);
+                d1.since(options).unwrap()
+            };
+            span_eq!(since(x, y), x_since_y.months(), "{mode:?}");
+            span_eq!(since(y, x), y_since_x.months(), "{mode:?}");
+        }
     }
 
     #[test]
