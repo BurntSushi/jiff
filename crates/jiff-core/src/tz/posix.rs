@@ -381,9 +381,8 @@ impl TimeZone {
     /// repeated) or as a "gap" (when a particular wall clock time is skipped
     /// entirely).
     pub fn to_ambiguous_timestamp(&self, dt: DateTime) -> AmbiguousTimestamp {
-        let year = dt.date().year();
         let std_offset = self.std_offset;
-        let Some(dst_info) = self.dst_info_wall(year) else {
+        let Some(dst_info) = self.dst_info_wall_at(dt) else {
             return AmbiguousOffset::Unambiguous { offset: std_offset }
                 .into_ambiguous_timestamp(dt);
         };
@@ -605,6 +604,36 @@ impl TimeZone {
         Some(DstInfo { dst, start, end, all_year })
     }
 
+    /// A gap or fold can extend into a neighboring calendar year. Select
+    /// that rule year's wall-clock interval when its ambiguity contains `dt`.
+    fn dst_info_wall_at(&self, dt: DateTime) -> Option<DstInfo<'_>> {
+        let year = dt.date().year();
+        let info = self.dst_info_wall(year)?;
+        let diff = self.std_offset.until(info.offset());
+        if info.all_year
+            || diff == 0
+            || !matches!(dt.date().month(), 1 | 12)
+            || !info.needs_neighbor_years()
+        {
+            return Some(info);
+        }
+        for other_year in [year - 1, year + 1] {
+            if !(Date::MIN.year()..=Date::MAX.year()).contains(&other_year) {
+                continue;
+            }
+            let other = self.dst_info_wall(other_year)?;
+            for (before, after) in [
+                (other.start, other.start.saturating_add_seconds(diff)),
+                (other.end, other.end.saturating_add_seconds(-diff)),
+            ] {
+                if (before.min(after)..before.max(after)).contains(&dt) {
+                    return Some(other);
+                }
+            }
+        }
+        Some(info)
+    }
+
     /// Returns the range in which DST occurs.
     ///
     /// The civil datetimes returned are in "wall clock time." That is, they
@@ -805,7 +834,7 @@ struct DstInfo<'a> {
 
 impl<'a> DstInfo<'a> {
     /// Transition times and offsets can shift a rule by less than nine days,
-    /// and its date varies by at most a week between years. UTC transitions
+    /// and its date varies by at most a week between years. Transitions
     /// in February through November therefore cannot cross a year boundary.
     fn needs_neighbor_years(&self) -> bool {
         matches!(self.start.date().month(), 1 | 12)
@@ -3422,6 +3451,57 @@ mod tests {
             all_year: true,
         };
         assert_eq!(tz.dst_info_utc(2087), Some(dst_info));
+    }
+
+    /// Regression tests for <https://github.com/BurntSushi/jiff/issues/748>.
+    #[test]
+    fn ambiguity_across_year_boundary() {
+        for (spec, before, after) in [
+            ("STD0DST,J365/23:30,J60/0", 0, 1),
+            ("STD-1DST0,J1/0:30,J60/0", 1, 0),
+            ("STD0DST,J60/0,J1/0:30", 1, 0),
+            ("STD-1DST0,J60/0,J365/23:30", 0, 1),
+            ("STD0DST,M3.1.0/0,M1.1.4/0:30", 1, 0),
+            ("STD0DST,J1/-0:30,J60/0", 0, 1),
+            ("STD0DST,J60/0,J365/24:30", 1, 0),
+        ] {
+            let tz = posix_time_zone(spec);
+            let before = off(before * 3600);
+            let after = off(after * 3600);
+            let gap = before < after;
+            let ambiguous = if gap {
+                AmbiguousOffset::Gap { before, after }
+            } else {
+                AmbiguousOffset::Fold { before, after }
+            };
+            for (dt, expected) in [
+                (
+                    date(2025, 12, 31).at(23, 29, 59, 999_999_999),
+                    AmbiguousOffset::Unambiguous { offset: before },
+                ),
+                (date(2025, 12, 31).at(23, 30, 0, 0), ambiguous),
+                (date(2025, 12, 31).at(23, 59, 59, 999_999_999), ambiguous),
+                (date(2026, 1, 1).at(0, 0, 0, 0), ambiguous),
+                (date(2026, 1, 1).at(0, 29, 59, 999_999_999), ambiguous),
+                (
+                    date(2026, 1, 1).at(0, 30, 0, 0),
+                    AmbiguousOffset::Unambiguous { offset: after },
+                ),
+            ] {
+                assert_eq!(
+                    tz.to_ambiguous_timestamp(dt).offset(),
+                    expected,
+                    "{spec}: {dt:?}",
+                );
+                if expected == ambiguous {
+                    // Folds have two valid UTC candidates; gaps have neither.
+                    for offset in [before, after] {
+                        let ts = dt.to_timestamp(offset).unwrap();
+                        assert_eq!(tz.to_offset(ts) == offset, !gap, "{spec}");
+                    }
+                }
+            }
+        }
     }
 
     /// Regression test for <https://github.com/BurntSushi/jiff/issues/746>.
