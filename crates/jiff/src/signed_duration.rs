@@ -1938,7 +1938,13 @@ impl SignedDuration {
     /// ```
     #[inline]
     pub const fn abs(self) -> SignedDuration {
-        SignedDuration::new_unchecked(self.secs.abs(), self.nanos.abs())
+        let secs = match self.secs.checked_abs() {
+            Some(secs) => secs,
+            None => panic!(
+                "overflow when taking absolute value of signed duration"
+            ),
+        };
+        SignedDuration::new_unchecked(secs, self.nanos.abs())
     }
 
     /// Returns the absolute value of this signed duration as a
@@ -3093,6 +3099,15 @@ mod tests {
     #[should_panic]
     fn from_minutes_fail_negative() {
         SignedDuration::from_mins(-153_722_867_280_912_931);
+    }
+
+    /// Regression test for a case where `abs` did not panic when overflow
+    /// checks were disabled (e.g., in release mode), and instead returned
+    /// a duration with negative seconds and positive nanoseconds.
+    #[test]
+    #[should_panic]
+    fn abs_fail_min() {
+        SignedDuration::MIN.abs();
     }
 
     #[test]
