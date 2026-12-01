@@ -4723,25 +4723,19 @@ impl<'a> ZonedDateTimeDifference<'a> {
         };
         // Only borrow a day when the intermediate timestamp passes the end.
         // Clock times alone can have the opposite order during a fold.
+        // The initial clock-time difference is less than 24h. Offsets are
+        // bounded by +/-25:59:59, so their difference is less than 52h, even
+        // when resolving a gap. Four 24h date corrections cover 96h, exceeding
+        // the combined 76h bound in either direction.
         let mut zmid = to_intermediate(end_date)?;
-        if Sign::from_ordinals(zdt2, &zmid) == -sign {
+        for _ in 0..4 {
+            if Sign::from_ordinals(zdt2, &zmid) != -sign {
+                break;
+            }
             end_date = end_date
                 .checked_add(Span::new().days(-sign.as_i64()))
                 .context(E::AddDays)?;
             zmid = to_intermediate(end_date)?;
-            // A skipped date can require a second correction.
-            if Sign::from_ordinals(zdt2, &zmid) == -sign {
-                end_date = end_date
-                    .checked_add(Span::new().days(-sign.as_i64()))
-                    .context(E::AddDays)?;
-                zmid = to_intermediate(end_date)?;
-                assert_ne!(
-                    Sign::from_ordinals(zdt2, &zmid),
-                    -sign,
-                    "intermediate datetime should not pass the end \
-                     after two day corrections",
-                );
-            }
         }
         let remainder =
             zdt2.timestamp().as_duration() - zmid.timestamp().as_duration();
@@ -6481,6 +6475,57 @@ mod tests {
                 assert_eq!(end.checked_add(span).unwrap(), start);
             }
         }
+    }
+
+    /// Regression test for <https://github.com/BurntSushi/jiff/issues/760>.
+    #[cfg(feature = "alloc")]
+    #[test]
+    fn until_crosses_gap_longer_than_a_day() {
+        let tz = TimeZone::posix("ABC+20DEF-20,J10/0,J300/0").unwrap();
+        let start = date(2024, 1, 1)
+            .at(9, 0, 0, 0)
+            .to_zoned_datetime(tz.clone())
+            .unwrap();
+        let end =
+            date(2024, 1, 12).at(0, 0, 0, 0).to_zoned_datetime(tz).unwrap();
+        span_eq!(start.until((Unit::Hour, &end)).unwrap(), 215.hours());
+        for largest in [Unit::Day, Unit::Week, Unit::Month, Unit::Year] {
+            let forward = if largest == Unit::Week {
+                1.week().days(1).hours(23)
+            } else {
+                8.days().hours(23)
+            };
+            let backward = if largest == Unit::Week {
+                -1.week().days(3).hours(15)
+            } else {
+                -10.days().hours(15)
+            };
+            let span = start.until((largest, &end)).unwrap();
+            span_eq!(span, forward, "{largest:?}");
+            assert_eq!(start.checked_add(span).unwrap(), end);
+            span_eq!(start.since((largest, &end)).unwrap(), -forward);
+
+            let span = end.until((largest, &start)).unwrap();
+            span_eq!(span, backward, "{largest:?}");
+            assert_eq!(end.checked_add(span).unwrap(), start);
+            span_eq!(end.since((largest, &start)).unwrap(), -backward);
+        }
+    }
+
+    /// A 49h58m gap can require four day corrections.
+    #[cfg(feature = "alloc")]
+    #[test]
+    fn until_crosses_gap_longer_than_two_days() {
+        let tz = TimeZone::posix("ABC24:59DEF-24:59,J10/23,J300/0").unwrap();
+        let start = date(2024, 1, 1)
+            .at(23, 59, 0, 0)
+            .to_zoned_datetime(tz.clone())
+            .unwrap();
+        let end =
+            date(2024, 1, 13).at(1, 0, 0, 0).to_zoned_datetime(tz).unwrap();
+        let span = start.until((Unit::Day, &end)).unwrap();
+        span_eq!(span, 8.days().hours(23).minutes(3));
+        assert_eq!(start.checked_add(span).unwrap(), end);
     }
 
     #[cfg(target_pointer_width = "64")]
