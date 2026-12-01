@@ -4288,6 +4288,47 @@ mod tests {
         assert_eq!(transitions, last4);
     }
 
+    /// This tests that `TimeZone::following` stops after the last time zone
+    /// transition when there is no POSIX TZ string to defer to.
+    #[cfg(feature = "alloc")]
+    #[test]
+    fn time_zone_following_no_posix_tz() {
+        use alloc::{vec, vec::Vec};
+
+        let test_file = TzifTestFile::get("America/Boa_Vista");
+        // Parse this as V1 data, which has no POSIX TZ footer.
+        let mut data = test_file.data.to_vec();
+        data[4] = 0;
+        let tz = TimeZone::tzif(test_file.name, &data).unwrap();
+        let last4: Vec<Timestamp> = vec![
+            "1999-10-03T04Z".parse().unwrap(),
+            "2000-02-27T03Z".parse().unwrap(),
+            "2000-10-08T04Z".parse().unwrap(),
+            "2000-10-15T03Z".parse().unwrap(),
+        ];
+
+        let start: Timestamp = "2001-01-01T00Z".parse().unwrap();
+        let mut transitions: Vec<Timestamp> =
+            tz.preceding(start).take(4).map(|t| t.timestamp()).collect();
+        transitions.reverse();
+        assert_eq!(transitions, last4);
+
+        let start: Timestamp = "1999-01-01T00Z".parse().unwrap();
+        // The regression here was that the last transition was returned
+        // forever, so bound the iterator to make this fail instead of hang.
+        let transitions: Vec<Timestamp> =
+            tz.following(start).take(5).map(|t| t.timestamp()).collect();
+        assert_eq!(transitions, last4);
+
+        // With no transitions at all, the dummy first transition was
+        // returned forever.
+        let test_file = TzifTestFile::get("UTC");
+        let mut data = test_file.data.to_vec();
+        data[4] = 0;
+        let tz = TimeZone::tzif(test_file.name, &data).unwrap();
+        assert_eq!(tz.following(start).take(1).count(), 0);
+    }
+
     #[cfg(feature = "alloc")]
     #[test]
     fn regression_tzif_parse_panic() {
