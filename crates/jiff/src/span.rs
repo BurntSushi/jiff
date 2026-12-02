@@ -6417,13 +6417,18 @@ impl Nudge {
         assert!(increment.unit() <= Unit::Day);
 
         let sign = balanced.get_sign();
-        let balanced_nanos = balanced.to_invariant_duration();
+        // Preserve weeks while rounding the remaining days and time, just as
+        // months and years are preserved. Defer any week carry to `bubble`.
+        let balanced_nanos = balanced.weeks(0).to_invariant_duration();
         let rounded_nanos = increment.round(mode, balanced_nanos)?;
-        let span = Span::from_invariant_duration(largest, rounded_nanos)
-            .context(E::ConvertNanoseconds { unit: largest })?
-            .years(balanced.get_years())
-            .months(balanced.get_months())
-            .weeks(balanced.get_weeks());
+        let span = Span::from_invariant_duration(
+            largest.min(Unit::Day),
+            rounded_nanos,
+        )
+        .context(E::ConvertNanoseconds { unit: largest })?
+        .years(balanced.get_years())
+        .months(balanced.get_months())
+        .weeks(balanced.get_weeks());
 
         let diff_nanos = rounded_nanos - balanced_nanos;
         let diff_days =
@@ -7264,6 +7269,39 @@ mod tests {
                     "{span}, {unit:?}, increment {increment}",
                 );
             }
+        }
+    }
+
+    /// Regression test for <https://github.com/BurntSushi/jiff/issues/758>.
+    #[test]
+    fn test_round_relative_weeks_day_increment() {
+        let dt = date(2020, 1, 15).at(12, 0, 0, 0);
+        let zdt = dt.to_zoned_datetime(TimeZone::UTC).unwrap();
+        for (span, increment, mode, expected) in [
+            (1.week().days(1), 2, RoundMode::Trunc, 1.week()),
+            (1.week().days(1), 2, RoundMode::Ceil, 1.week().days(2)),
+            (1.week().days(1), 2, RoundMode::HalfEven, 1.week()),
+            (1.week().days(1), 3, RoundMode::Trunc, 1.week()),
+            (-1.week().days(1), 2, RoundMode::Trunc, -1.week()),
+            (-1.week().days(1), 2, RoundMode::Floor, -1.week().days(2)),
+            (6.days().hours(12), 1, RoundMode::Ceil, 1.week()),
+            (-6.days().hours(12), 1, RoundMode::Floor, -1.week()),
+        ] {
+            let options = SpanRound::new()
+                .largest(Unit::Week)
+                .smallest(Unit::Day)
+                .increment(increment)
+                .mode(mode);
+            span_eq!(
+                span.round(options.relative(dt)).unwrap(),
+                expected,
+                "civil {span}, {mode:?}, increment {increment}",
+            );
+            span_eq!(
+                span.round(options.relative(&zdt)).unwrap(),
+                expected,
+                "UTC {span}, {mode:?}, increment {increment}",
+            );
         }
     }
 
