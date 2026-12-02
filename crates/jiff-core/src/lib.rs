@@ -83,8 +83,9 @@ extern crate alloc;
 
 pub use self::timestamp::Timestamp;
 
+#[doc(hidden)]
 #[macro_use]
-mod logging;
+pub mod logging;
 mod macros;
 
 pub mod bounds;

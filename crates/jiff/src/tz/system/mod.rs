@@ -153,6 +153,7 @@ pub(crate) fn get(
     db: &TimeZoneDatabase,
     custom_tz_env: Option<Option<&[u8]>>,
 ) -> Result<TimeZone, Error> {
+    log_scope!();
     // We only support caching when we own reading from the `TZ` environment
     // variable itself.
     if custom_tz_env.is_none() {
