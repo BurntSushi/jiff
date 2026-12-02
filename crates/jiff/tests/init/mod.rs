@@ -156,42 +156,46 @@ fn logger_reentrant() {
         let _ = ZonedDateTime::now();
     });
 
-    // TZif data with a transition outside of Jiff's supported range. Parsing
-    // it emits a warning, and that happens while the database's cache is
-    // locked for writing. The logger then looks up the same time zone in
-    // the same database.
-    let mut tzif = std::vec::Vec::new();
-    // The V1 header and data: no transitions, one local time type.
-    tzif.extend_from_slice(b"TZif2");
-    tzif.extend_from_slice(&[0; 15]);
-    for count in [0u32, 0, 0, 0, 1, 4] {
-        tzif.extend_from_slice(&count.to_be_bytes());
-    }
-    tzif.extend_from_slice(&[0, 0, 0, 0, 0, 0]);
-    tzif.extend_from_slice(b"UTC\0");
-    // The V2 header and data: one transition, one local time type.
-    tzif.extend_from_slice(b"TZif2");
-    tzif.extend_from_slice(&[0; 15]);
-    for count in [0u32, 0, 0, 1, 1, 4] {
-        tzif.extend_from_slice(&count.to_be_bytes());
-    }
-    tzif.extend_from_slice(&(-(1i64 << 62)).to_be_bytes());
-    tzif.extend_from_slice(&[0]);
-    tzif.extend_from_slice(&[0, 0, 0, 0, 0, 0]);
-    tzif.extend_from_slice(b"UTC\0");
-    tzif.extend_from_slice(b"\nUTC0\n");
+    // This part needs a zoneinfo database built from a directory.
+    #[cfg(feature = "tzdb-zoneinfo")]
+    {
+        // TZif data with a transition outside of Jiff's supported range. Parsing
+        // it emits a warning, and that happens while the database's cache is
+        // locked for writing. The logger then looks up the same time zone in
+        // the same database.
+        let mut tzif = std::vec::Vec::new();
+        // The V1 header and data: no transitions, one local time type.
+        tzif.extend_from_slice(b"TZif2");
+        tzif.extend_from_slice(&[0; 15]);
+        for count in [0u32, 0, 0, 0, 1, 4] {
+            tzif.extend_from_slice(&count.to_be_bytes());
+        }
+        tzif.extend_from_slice(&[0, 0, 0, 0, 0, 0]);
+        tzif.extend_from_slice(b"UTC\0");
+        // The V2 header and data: one transition, one local time type.
+        tzif.extend_from_slice(b"TZif2");
+        tzif.extend_from_slice(&[0; 15]);
+        for count in [0u32, 0, 0, 1, 1, 4] {
+            tzif.extend_from_slice(&count.to_be_bytes());
+        }
+        tzif.extend_from_slice(&(-(1i64 << 62)).to_be_bytes());
+        tzif.extend_from_slice(&[0]);
+        tzif.extend_from_slice(&[0, 0, 0, 0, 0, 0]);
+        tzif.extend_from_slice(b"UTC\0");
+        tzif.extend_from_slice(b"\nUTC0\n");
 
-    let dir =
-        tempfile::TempDir::with_prefix("jiff-logger-reentrant-").unwrap();
-    std::fs::write(dir.path().join("Weird"), &tzif).unwrap();
-    let db = TimeZoneDatabase::from_dir(dir.path()).unwrap();
-    let before = RECORDS.load(Ordering::Relaxed);
-    run("lookup of TZif data that logs while parsing", move || {
-        let db = DB.get_or_init(|| db);
-        db.get("Weird").unwrap();
-    });
-    assert!(
-        RECORDS.load(Ordering::Relaxed) > before,
-        "expected a log message about an out of range transition",
-    );
+        let dir =
+            tempfile::TempDir::with_prefix("jiff-logger-reentrant-").unwrap();
+        std::fs::write(dir.path().join("Weird"), &tzif).unwrap();
+        let db = TimeZoneDatabase::from_dir(dir.path()).unwrap();
+        let before = RECORDS.load(Ordering::Relaxed);
+        run("lookup of TZif data that logs while parsing", move || {
+            let db = DB.get_or_init(|| db);
+            db.get("Weird").unwrap();
+        });
+        assert!(
+            RECORDS.load(Ordering::Relaxed) > before,
+            "expected a log message about an out of range transition",
+        );
+    }
 }
