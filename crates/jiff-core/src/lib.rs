@@ -83,6 +83,12 @@ extern crate alloc;
 
 pub use self::timestamp::Timestamp;
 
+// This is public (but hidden) only because of `logging::deferred`. Log
+// messages from both this crate and `jiff` need to go into the same thread
+// local buffer, since `jiff` calls into this crate (for example, to parse
+// TZif data) while holding locks on its time zone caches. So `jiff`'s log
+// macros call `jiff_core::logging::deferred` directly. Nothing in here is
+// part of this crate's API.
 #[doc(hidden)]
 #[macro_use]
 pub mod logging;
