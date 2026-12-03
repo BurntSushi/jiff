@@ -2368,10 +2368,10 @@ impl DateTime {
         DateTimeSeries { start: self, period, step: 0 }
     }
 
-    /// Converts this datetime to a nanosecond timestamp assuming a Zulu time
-    /// zone offset and where all days are exactly 24 hours long.
+    /// Returns the duration from the civil Unix epoch, treating each day as
+    /// exactly 24 hours.
     #[inline]
-    fn to_duration(self) -> SignedDuration {
+    pub(crate) fn to_duration(self) -> SignedDuration {
         let mut dur = SignedDuration::from_civil_days32(
             self.date().to_unix_epoch_day().day(),
         );
