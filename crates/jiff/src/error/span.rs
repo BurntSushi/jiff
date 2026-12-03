@@ -3,7 +3,6 @@ use crate::{Unit, error};
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub(crate) enum Error {
-    ConvertDateTimeToTimestamp,
     ConvertNanoseconds { unit: Unit },
     ConvertNegative,
     ConvertSpanToSignedDuration,
@@ -37,10 +36,6 @@ impl core::fmt::Display for Error {
         use self::Error::*;
 
         match *self {
-            ConvertDateTimeToTimestamp => f.write_str(
-                "failed to interpret datetime in UTC \
-                 in order to convert it to a timestamp",
-            ),
             ConvertNanoseconds { unit } => write!(
                 f,
                 "failed to convert rounded nanoseconds \
