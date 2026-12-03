@@ -3400,9 +3400,11 @@ impl TimestampRound {
 
     /// Set the rounding mode.
     ///
-    /// This defaults to [`RoundMode::HalfExpand`], which rounds away from
-    /// zero. It matches the kind of rounding you might have been taught in
-    /// school.
+    /// This defaults to [`RoundMode::HalfExpand`], which rounds ties to the
+    /// later instant. Timestamp rounding treats the timeline as positive,
+    /// including before the Unix epoch. `Expand` and `HalfExpand` round up
+    /// like `Ceil` and `HalfCeil`, and `Trunc` and `HalfTrunc` round down
+    /// like `Floor` and `HalfFloor`.
     ///
     /// # Example
     ///
@@ -3477,8 +3479,18 @@ impl TimestampRound {
     ) -> Result<Timestamp, Error> {
         let increment =
             Increment::for_timestamp(self.smallest, self.increment)?;
+        // Temporal's RoundTemporalInstant rounds as if the timestamp were
+        // positive. For these modes the direction is independent of the
+        // sign of the timestamp.
+        let mode = match self.mode {
+            RoundMode::Expand => RoundMode::Ceil,
+            RoundMode::Trunc => RoundMode::Floor,
+            RoundMode::HalfExpand => RoundMode::HalfCeil,
+            RoundMode::HalfTrunc => RoundMode::HalfFloor,
+            mode => mode,
+        };
         Timestamp::from_duration(
-            increment.round(self.mode, timestamp.as_duration())?,
+            increment.round(mode, timestamp.as_duration())?,
         )
     }
 }
@@ -3714,6 +3726,38 @@ mod tests {
                 expected,
                 "{input}",
             );
+        }
+    }
+
+    #[test]
+    fn parse_timestamp_fractional_offset() {
+        let parse = |s: &str| s.parse::<Timestamp>().unwrap();
+        assert_eq!(
+            parse("1970-01-01T00:19:32.37+00:19:32.37"),
+            Timestamp::UNIX_EPOCH,
+        );
+        assert_eq!(
+            parse("1969-12-31T23:59:59.3-00:00:00.7"),
+            Timestamp::UNIX_EPOCH,
+        );
+        assert_eq!(
+            parse("-009999-01-02T01:59:58.75-00:00:00.25"),
+            Timestamp::MIN,
+        );
+    }
+
+    #[test]
+    fn round_timestamp_before_epoch() {
+        let ts = Timestamp::from_millisecond(-500).unwrap();
+        for (mode, seconds) in [
+            (RoundMode::Expand, 0),
+            (RoundMode::Trunc, -1),
+            (RoundMode::HalfExpand, 0),
+            (RoundMode::HalfTrunc, -1),
+        ] {
+            let rounded =
+                ts.round(TimestampRound::from(Unit::Second).mode(mode));
+            assert_eq!(rounded.unwrap().as_second(), seconds, "{mode:?}");
         }
     }
 
