@@ -413,6 +413,7 @@ jobs:
       with:
         toolchain: stable
     - run: cargo test --features logging --test integration init::zoned_now -- --nocapture
+    - run: cargo test --features logging --test integration init::logger_reentrant -- --nocapture
 
 
   # Generic testing for most cross targets. Some get special treatment in

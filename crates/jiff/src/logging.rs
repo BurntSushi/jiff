@@ -3,32 +3,58 @@
 #![allow(dead_code, unused_macros)]
 
 macro_rules! log {
-    ($($tt:tt)*) => {
+    ($level:ident, $($tt:tt)*) => {
         #[cfg(feature = "logging")]
         {
-            $($tt)*
+            #[cfg(feature = "std")]
+            {
+                jcore::logging::deferred::emit(
+                    log::Level::$level,
+                    module_path!(),
+                    file!(),
+                    line!(),
+                    format_args!($($tt)*),
+                );
+            }
+            #[cfg(not(feature = "std"))]
+            {
+                log::log!(log::Level::$level, $($tt)*);
+            }
         }
     }
 }
 
 macro_rules! error {
-    ($($tt:tt)*) => { log!(log::error!($($tt)*)) }
+    ($($tt:tt)*) => { log!(Error, $($tt)*) }
 }
 
 macro_rules! warn {
-    ($($tt:tt)*) => { log!(log::warn!($($tt)*)) }
+    ($($tt:tt)*) => { log!(Warn, $($tt)*) }
 }
 
 macro_rules! info {
-    ($($tt:tt)*) => { log!(log::info!($($tt)*)) }
+    ($($tt:tt)*) => { log!(Info, $($tt)*) }
 }
 
 macro_rules! debug {
-    ($($tt:tt)*) => { log!(log::debug!($($tt)*)) }
+    ($($tt:tt)*) => { log!(Debug, $($tt)*) }
 }
 
 macro_rules! trace {
-    ($($tt:tt)*) => { log!(log::trace!($($tt)*)) }
+    ($($tt:tt)*) => { log!(Trace, $($tt)*) }
+}
+
+/// Marks the rest of the enclosing block as a region in which log messages
+/// are buffered instead of being handed to the logger right away.
+///
+/// This must be used before acquiring a lock (or starting a lazy
+/// initialization) in any routine that might log while holding it. See
+/// `jcore::logging::deferred` for why.
+macro_rules! log_scope {
+    () => {
+        #[cfg(all(feature = "std", feature = "logging"))]
+        let _log_scope = jcore::logging::deferred::Scope::enter();
+    };
 }
 
 /// A copy of std's `dbg!` macro that doesn't do pretty printing.

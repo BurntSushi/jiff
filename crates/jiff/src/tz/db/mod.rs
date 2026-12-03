@@ -69,6 +69,7 @@ pub fn db() -> &'static TimeZoneDatabase {
         use std::sync::OnceLock;
 
         static DB: OnceLock<TimeZoneDatabase> = OnceLock::new();
+        log_scope!();
         DB.get_or_init(|| {
             let db = TimeZoneDatabase::from_env();
             debug!("initialized global time zone database: {db:?}");
@@ -509,6 +510,7 @@ impl TimeZoneDatabase {
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub fn get(&self, name: &str) -> Result<TimeZone, Error> {
+        log_scope!();
         let found = match self.inner {
             Repr::Empty => {
                 return Err(Error::from(
@@ -547,6 +549,7 @@ impl TimeZoneDatabase {
     /// }
     /// ```
     pub fn available<'d>(&'d self) -> TimeZoneNameIter<'d> {
+        log_scope!();
         match self.inner {
             Repr::Empty => TimeZoneNameIter::empty(),
             Repr::Bundled(ref db) => db.available(),
@@ -567,6 +570,7 @@ impl TimeZoneDatabase {
     /// without spawning a new process or waiting for Jiff's internal cache
     /// invalidation heuristics to kick in.
     pub fn reset(&self) {
+        log_scope!();
         match self.inner {
             Repr::Empty => {}
             Repr::Bundled(ref db) => db.reset(),
