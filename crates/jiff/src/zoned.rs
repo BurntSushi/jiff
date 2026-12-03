@@ -4719,15 +4719,22 @@ impl<'a> ZonedDateTimeDifference<'a> {
                 .to_zoned_datetime(tz.clone())
                 .context(E::ConvertIntermediateDatetime)
         };
-        // Only borrow a day when the intermediate timestamp passes the end.
-        // Clock times alone can have the opposite order during a fold.
+        let mut zmid = to_intermediate(end_date)?;
+        // A gap can move the intermediate clock time to or past the end's
+        // clock time, making an extra calendar day appear to fit. In that case,
+        // borrow a day based on the original clock times. Otherwise use the
+        // instants, since clock times alone can have the opposite order in a
+        // fold.
+        let gap_masks_day_correction = zmid.datetime()
+            != end_date.to_datetime(dt1.time())
+            && Sign::from_ordinals(zdt2.time(), dt1.time()) == -sign;
         // The initial clock-time difference is less than 24h. Offsets are
         // bounded by +/-25:59:59, so their difference is less than 52h, even
         // when resolving a gap. Four 24h date corrections cover 96h, exceeding
         // the combined 76h bound in either direction.
-        let mut zmid = to_intermediate(end_date)?;
-        for _ in 0..4 {
-            if Sign::from_ordinals(zdt2, &zmid) != -sign {
+        for correction in 0..4 {
+            let borrow_for_gap = correction == 0 && gap_masks_day_correction;
+            if !borrow_for_gap && Sign::from_ordinals(zdt2, &zmid) != -sign {
                 break;
             }
             end_date = end_date
@@ -6514,6 +6521,28 @@ mod tests {
                 span_eq!(span, backward, "{end} until {start}, {largest:?}");
                 assert_eq!(end.checked_add(span).unwrap(), start);
             }
+        }
+    }
+
+    /// Source: https://github.com/tc39/test262/blob/44cb9212bee64bec2775f53af2c988662818eb66/test/intl402/Temporal/ZonedDateTime/prototype/until/dst-month-day-boundary.js
+    #[test]
+    fn difference_across_gap_at_month_boundary() {
+        if crate::tz::db().is_definitively_empty() {
+            return;
+        }
+
+        let end: ZonedDateTime =
+            "2000-04-02T03:00-07[America/Vancouver]".parse().unwrap();
+        for minute in [0, 15] {
+            let start = date(2000, 5, 2)
+                .at(2, minute, 0, 0)
+                .in_tz("America/Vancouver")
+                .unwrap();
+            let expected = 29.days().hours(23).minutes(minute);
+            let span = start.until((Unit::Month, &end)).unwrap();
+            span_eq!(span, -expected);
+            span_eq!(start.since((Unit::Month, &end)).unwrap(), expected);
+            assert_eq!(start.checked_add(span).unwrap(), end);
         }
     }
 
