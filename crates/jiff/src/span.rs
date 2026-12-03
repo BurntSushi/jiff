@@ -3,12 +3,11 @@ use core::{cmp::Ordering, time::Duration as UnsignedDuration};
 use jcore::{bounds::Sign, constants as c};
 
 use crate::{
-    RoundMode, SignedDuration, Timestamp, ZonedDateTime,
+    RoundMode, SignedDuration, ZonedDateTime,
     civil::{Date, DateTime, Time},
     duration::{Duration, SDuration},
     error::{Error, ErrorContext, span::Error as E, unit::UnitConfigError},
     fmt::{friendly, temporal},
-    tz::TimeZone,
     util::{b, borrow::DumbCow, round::Increment},
 };
 
@@ -33,7 +32,7 @@ pub(crate) use span_eq;
 /// Spans are used to as inputs to routines like
 /// [`ZonedDateTime::checked_add`] and [`Date::saturating_sub`],
 /// and are also outputs from routines like
-/// [`Timestamp::since`] and [`DateTime::until`].
+/// [`Timestamp::since`](crate::Timestamp::since) and [`DateTime::until`].
 ///
 /// # Range of spans
 ///
@@ -2351,8 +2350,8 @@ impl Span {
     ///
     /// * [`ZonedDateTime::until`] guarantees that the biggest non-zero unit is
     ///   hours.
-    /// * [`Timestamp::until`] guarantees that the biggest non-zero unit is
-    /// seconds.
+    /// * [`Timestamp::until`](crate::Timestamp::until) guarantees that the
+    ///   biggest non-zero unit is seconds.
     /// * [`DateTime::until`] guarantees that the biggest non-zero unit is
     /// days.
     /// * [`Date::until`] guarantees that the biggest non-zero unit is days.
@@ -5571,7 +5570,8 @@ impl<'a> SpanRelativeTo<'a> {
     /// The purpose of the marker is two-fold:
     ///
     /// * Requiring the marker is important for improving the consistency of
-    /// `Span` APIs. Previously, some APIs (like [`Timestamp::checked_add`])
+    /// `Span` APIs. Previously, some APIs (like
+    /// [`Timestamp::checked_add`](crate::Timestamp::checked_add))
     /// would always return an error if the `Span` given had non-zero
     /// units of days or greater. On the other hand, other APIs (like
     /// [`Span::checked_add`]) would automatically assume days were always
@@ -5725,7 +5725,7 @@ impl<'a> SpanRelativeTo<'a> {
     /// doesn't have `Cow` so that it can be `Copy`.
     ///
     /// We also take this opportunity to attach some convenient data, such
-    /// as a timestamp when the relative datetime type is civil.
+    /// as the duration from the civil Unix epoch for civil datetimes.
     ///
     /// This can return `None` if this `SpanRelativeTo` isn't actually a
     /// datetime but a "marker" indicating some unit (like days) should be
@@ -5738,16 +5738,14 @@ impl<'a> SpanRelativeTo<'a> {
     ///
     /// # Errors
     ///
-    /// If there was a problem doing this conversion, then an error is
-    /// returned. In practice, this only occurs for a civil datetime near the
-    /// civil datetime minimum and maximum values.
+    /// Returns an error if `days_are_24_hours` is used with years or months.
     fn to_relative(&self, unit: Unit) -> Result<Option<Relative<'a>>, Error> {
         if !unit.is_variable() {
             return Ok(None);
         }
         match self.kind {
             SpanRelativeToKind::Civil(dt) => {
-                Ok(Some(Relative::Civil(RelativeCivil::new(dt)?)))
+                Ok(Some(Relative::Civil(RelativeCivil::new(dt))))
             }
             SpanRelativeToKind::ZonedDateTime(zdt) => {
                 Ok(Some(Relative::ZonedDateTime(RelativeZonedDateTime {
@@ -6019,18 +6017,30 @@ impl<'a> Relative<'a> {
         }
     }
 
-    /// Converts this relative datetime to a nanosecond in UTC time.
+    /// Returns the duration since the Unix epoch on the corresponding civil
+    /// or absolute timeline.
+    fn to_duration(&self) -> SignedDuration {
+        match *self {
+            Relative::Civil(dt) => dt.epoch_duration,
+            Relative::ZonedDateTime(ref zdt) => {
+                zdt.zoned.timestamp().as_duration()
+            }
+        }
+    }
+
+    /// Measures a candidate endpoint for rounding or totaling. A civil
+    /// candidate may extend beyond the supported datetime range.
     ///
     /// # Errors
     ///
-    /// If there was a problem doing this conversion, then an error is
-    /// returned. In practice, this only occurs for a civil datetime near the
-    /// civil datetime minimum and maximum values.
-    fn to_duration(&self) -> SignedDuration {
+    /// For a zoned datetime, this returns an error in the same cases as
+    /// [`ZonedDateTime::checked_add`], for example if adding the span would
+    /// overflow. For a civil datetime, this is infallible.
+    fn measure_endpoint(&self, span: Span) -> Result<SignedDuration, Error> {
         match *self {
-            Relative::Civil(dt) => dt.timestamp.as_duration(),
+            Relative::Civil(dt) => Ok(dt.measure_endpoint(span)),
             Relative::ZonedDateTime(ref zdt) => {
-                zdt.zoned.timestamp().as_duration()
+                Ok(zdt.checked_add(span)?.zoned.timestamp().as_duration())
             }
         }
     }
@@ -6048,9 +6058,7 @@ impl<'a> Relative<'a> {
     /// 64-bit nanosecond count.
     ///
     /// This can also return an error in other extreme cases, such as when
-    /// adding the given span to this relative datetime results in overflow,
-    /// or if this relative datetime is a civil datetime and it couldn't be
-    /// converted to a timestamp in UTC.
+    /// adding the given span to this relative datetime results in overflow.
     fn into_relative_span(
         self,
         largest: Unit,
@@ -6096,7 +6104,7 @@ impl<'a> Relative<'a> {
                 } else {
                     Nudge::relative_invariant(
                         relspan.span,
-                        end.timestamp.as_duration(),
+                        end.epoch_duration,
                         largest,
                         increment,
                         mode,
@@ -6188,44 +6196,32 @@ impl<'a> RelativeSpanKind<'a> {
     }
 }
 
-/// A wrapper around a civil datetime and a timestamp corresponding to that
-/// civil datetime in UTC.
+/// A civil datetime and its distance from the civil Unix epoch. The distance
+/// is used to compare rounding candidates and covers the full civil range,
+/// including datetimes outside the range of `Timestamp`.
 ///
 /// Haphazardly interpreting a civil datetime in UTC is an odd and *usually*
-/// incorrect thing to do. But the way we use it here is basically just to give
-/// it an "anchoring" point such that we can represent it using a single
-/// integer for rounding purposes. It is only used in a context *relative* to
-/// another civil datetime interpreted in UTC. In this fashion, the selection
-/// of UTC specifically doesn't really matter. We could use any time zone.
-/// (Although, it must be a time zone without any transitions, otherwise we
-/// could wind up with time zone aware results in a context where that would
-/// be unexpected since this is civil time.)
+/// incorrect thing to do. Here, UTC gives us an anchoring point so that we
+/// can represent each civil datetime as a number of nanoseconds for
+/// rounding. We only use this number relative to other civil datetimes
+/// measured on the same timeline. Any fixed offset would give the same
+/// differences. A time zone with transitions could make those differences
+/// depend on its rules.
 #[derive(Clone, Copy, Debug)]
 struct RelativeCivil {
     datetime: DateTime,
-    timestamp: Timestamp,
+    epoch_duration: SignedDuration,
 }
 
 impl RelativeCivil {
     /// Creates a new relative wrapper around the given civil datetime.
     ///
-    /// This wrapper bundles a timestamp for the given datetime by interpreting
-    /// it as being in UTC. This is an "odd" thing to do, but it's only used
-    /// in the context of determining the length of time between two civil
-    /// datetimes. So technically, any time zone without transitions could be
-    /// used.
-    ///
-    /// # Errors
-    ///
-    /// This returns an error if the datetime could not be converted to a
-    /// timestamp. This only occurs near the minimum and maximum civil datetime
-    /// values.
-    fn new(datetime: DateTime) -> Result<RelativeCivil, Error> {
-        let timestamp = datetime
-            .to_zoned_datetime(TimeZone::UTC)
-            .context(E::ConvertDateTimeToTimestamp)?
-            .timestamp();
-        Ok(RelativeCivil { datetime, timestamp })
+    /// The wrapper records a signed duration as if the datetime were in
+    /// UTC. This is an unusual interpretation, but we only use the
+    /// duration to measure the length of time between civil datetimes
+    /// with 24-hour days. Any fixed offset would work for that purpose.
+    fn new(datetime: DateTime) -> RelativeCivil {
+        RelativeCivil { datetime, epoch_duration: datetime.to_duration() }
     }
 
     /// Returns the result of [`DateTime::checked_add`].
@@ -6233,18 +6229,9 @@ impl RelativeCivil {
     /// # Errors
     ///
     /// Returns an error in the same cases as `DateTime::checked_add`. That is,
-    /// when adding the span to this zoned datetime would overflow.
-    ///
-    /// This also returns an error if the resulting datetime could not be
-    /// converted to a timestamp in UTC. This only occurs near the minimum and
-    /// maximum datetime values.
+    /// when adding the span to this civil datetime would overflow.
     fn checked_add(&self, span: Span) -> Result<RelativeCivil, Error> {
-        let datetime = self.datetime.checked_add(span)?;
-        let timestamp = datetime
-            .to_zoned_datetime(TimeZone::UTC)
-            .context(E::ConvertDateTimeToTimestamp)?
-            .timestamp();
-        Ok(RelativeCivil { datetime, timestamp })
+        self.datetime.checked_add(span).map(RelativeCivil::new)
     }
 
     /// Returns the result of [`DateTime::checked_add`] with an absolute
@@ -6253,21 +6240,49 @@ impl RelativeCivil {
     /// # Errors
     ///
     /// Returns an error in the same cases as `DateTime::checked_add`. That is,
-    /// when adding the span to this zoned datetime would overflow.
-    ///
-    /// This also returns an error if the resulting datetime could not be
-    /// converted to a timestamp in UTC. This only occurs near the minimum and
-    /// maximum datetime values.
+    /// when adding the duration to this civil datetime would overflow.
     fn checked_add_duration(
         &self,
         duration: SignedDuration,
     ) -> Result<RelativeCivil, Error> {
-        let datetime = self.datetime.checked_add(duration)?;
-        let timestamp = datetime
-            .to_zoned_datetime(TimeZone::UTC)
-            .context(E::ConvertDateTimeToTimestamp)?
-            .timestamp();
-        Ok(RelativeCivil { datetime, timestamp })
+        self.datetime.checked_add(duration).map(RelativeCivil::new)
+    }
+
+    fn measure_endpoint(&self, span: Span) -> SignedDuration {
+        let invariant = span.to_invariant_duration();
+        if span.get_years() == 0 && span.get_months() == 0 {
+            return self.epoch_duration + invariant;
+        }
+
+        // Apply years and months together, constraining the day in the
+        // resulting month just as Date::checked_add does. The Gregorian
+        // calendar repeats every 400 years (146,097 days), so we can do
+        // that calculation in years 0 through 399 and add the complete
+        // cycles separately. This also works when a rounding candidate
+        // falls outside the civil datetime range.
+        const MONTHS_PER_CYCLE: i32 = 400 * 12;
+        const DAYS_PER_CYCLE: i32 = 146_097;
+        let month = 12
+            * (i32::from(self.datetime.year()) + i32::from(span.get_years()))
+            + i32::from(self.datetime.month() - 1)
+            + span.get_months();
+        let cycles = month.div_euclid(MONTHS_PER_CYCLE);
+        let month = month.rem_euclid(MONTHS_PER_CYCLE);
+        let year = (month / 12) as i16;
+        let month = (month % 12 + 1) as i8;
+        let date = jcore::civil::Date::new_constrain(
+            year,
+            month,
+            self.datetime.day(),
+        )
+        .expect("year and month are in range and the day is constrained");
+        let datetime =
+            Date::from_jcore(date).to_datetime(self.datetime.time());
+        // Even the largest combination of civil year, span years and span
+        // months stays within 50,000 years, so the day shift fits in i32.
+        datetime.to_duration()
+            + SignedDuration::from_civil_days32(cycles * DAYS_PER_CYCLE)
+            + invariant
     }
 
     /// Returns the result of [`DateTime::until`].
@@ -6563,9 +6578,12 @@ impl Nudge {
             progress_nanos + parity_nanos,
             increment_nanos,
         )? - parity_nanos;
-        // If we rounded up, then it's possible we might need to to re-balance
-        // our span. (This happens in `bubble`.)
-        let grew_big_unit = sign == (rounded_nanos - progress_nanos).sign();
+        // Reaching the next increment can require carrying into a larger
+        // unit, even when the endpoint already lies on that increment. For
+        // example, 11 months and 30 days from February 29 can land on the
+        // same date as 12 months, which can then carry into one year.
+        let grew_big_unit = sign == (rounded_nanos - progress_nanos).sign()
+            || rounded_nanos == relative1 - relative0;
         // These asserts check an assumption that, since we're dealing with
         // calendar units, and because time zone transitions never have
         // precision less than 1 second, it follows that the *length* of
@@ -6682,14 +6700,16 @@ impl Nudge {
             let span_end = span_start.try_unit(unit, new_units)?;
             let threshold = match relative.kind {
                 RelativeSpanKind::Civil { ref start, .. } => {
-                    start.checked_add(span_end)?.timestamp
+                    start.measure_endpoint(span_end)
                 }
-                RelativeSpanKind::ZonedDateTime { ref start, .. } => {
-                    start.checked_add(span_end)?.zoned.timestamp()
-                }
+                RelativeSpanKind::ZonedDateTime { ref start, .. } => start
+                    .checked_add(span_end)?
+                    .zoned
+                    .timestamp()
+                    .as_duration(),
             };
             // If we overshoot our expected endpoint, then bail.
-            let beyond = self.rounded_relative_end - threshold.as_duration();
+            let beyond = self.rounded_relative_end - threshold;
             if beyond.is_zero() || beyond.sign() == sign {
                 balanced = span_end;
             } else {
@@ -6738,10 +6758,9 @@ fn round_span_invariant(
 ///
 /// # Errors
 ///
-/// This returns an error if adding the units overflows, or if doing the span
-/// arithmetic on `relative` overflows. An error is also returned if the
-/// resulting timestamps are equal, as can happen when a time zone skips an
-/// entire day.
+/// This returns an error if adding the units overflows, if computing a zoned
+/// endpoint overflows, or if the endpoints are equal (for example, when a
+/// time zone skips an entire day).
 fn unit_start_and_end(
     relative: &Relative<'_>,
     span: Span,
@@ -6751,8 +6770,8 @@ fn unit_start_and_end(
     let amount =
         span.get_unit(unit).checked_add(amount).ok_or_else(|| unit.error())?;
     let span_amount = span.try_unit(unit, amount)?;
-    let relative0 = relative.checked_add(span)?.to_duration();
-    let relative1 = relative.checked_add(span_amount)?.to_duration();
+    let relative0 = relative.measure_endpoint(span)?;
+    let relative1 = relative.measure_endpoint(span_amount)?;
     // A skipped day can make these equal. For example, adding -1 day to
     // 2011-12-31 in Pacific/Apia resolves forward to the same timestamp.
     // Rounding and totaling need a non-zero interval to measure progress.
@@ -6819,9 +6838,49 @@ mod tests {
 
     use alloc::string::ToString;
 
-    use crate::{RoundMode, civil::date};
+    use crate::{
+        RoundMode, Timestamp,
+        civil::{DateDifference, DateTimeDifference, date},
+        tz::TimeZone,
+    };
 
     use super::*;
+
+    #[test]
+    fn since_rounds_at_civil_limits() {
+        // The actual endpoint can be a valid civil date outside the UTC
+        // timestamp range, and the next rounding candidate can spill into
+        // year 10000 or -10000.
+        for (start, end, sign) in [
+            (date(9999, 12, 1), Date::MAX, -1),
+            (date(-9999, 1, 31), Date::MIN, 1),
+        ] {
+            let options = DateDifference::new(end).smallest(Unit::Week);
+            span_eq!(start.since(options).unwrap(), (sign * 4).weeks());
+
+            let start = start.at(0, 0, 0, 0);
+            let end = end.at(0, 0, 0, 0);
+            let options = DateTimeDifference::new(end).smallest(Unit::Second);
+            span_eq!(start.since(options).unwrap(), (sign * 30).days());
+
+            let options = DateTimeDifference::new(end).smallest(Unit::Year);
+            span_eq!(start.since(options).unwrap(), Span::new());
+        }
+    }
+
+    #[test]
+    fn since_balances_exact_calendar_rounding_endpoint() {
+        let start = date(2024, 2, 29);
+        let end = date(2025, 2, 28);
+        let options =
+            DateDifference::new(end).largest(Unit::Year).smallest(Unit::Month);
+        span_eq!(start.since(options).unwrap(), -1.year());
+
+        let options = DateTimeDifference::new(end.at(0, 0, 0, 0))
+            .largest(Unit::Year)
+            .smallest(Unit::Month);
+        span_eq!(start.at(0, 0, 0, 0).since(options).unwrap(), -1.year());
+    }
 
     #[test]
     fn test_mul_zero_min() {
