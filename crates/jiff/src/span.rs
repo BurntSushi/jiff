@@ -4892,15 +4892,32 @@ impl<'a> SpanTotal<'a> {
                 (start, end)
             }
         };
-        let (relative0, relative1) = unit_start_and_end(
+        let mut span = relspan.span.without_lower(self.unit);
+        let (mut relative0, mut relative1) = unit_start_and_end(
             &relative_start,
-            relspan.span.without_lower(self.unit),
+            span,
             self.unit,
             sign.as_i64(),
         )?;
+        let end = relative_end.to_duration();
+        // Differences near month ends can balance to days even when adding
+        // a whole month reaches a date before the destination. In that case,
+        // use the following month window to measure the fraction.
+        if self.unit == Unit::Month
+            && Sign::from_ordinals(end, relative1) == sign
+        {
+            span =
+                span.try_months(i64::from(span.get_months()) + sign.as_i64())?;
+            (relative0, relative1) = unit_start_and_end(
+                &relative_start,
+                span,
+                self.unit,
+                sign.as_i64(),
+            )?;
+        }
         let denom = (relative1 - relative0).as_nanos() as f64;
-        let numer = (relative_end.to_duration() - relative0).as_nanos() as f64;
-        let unit_val = relspan.span.get_unit(self.unit) as f64;
+        let numer = (end - relative0).as_nanos() as f64;
+        let unit_val = span.get_unit(self.unit) as f64;
         Ok(unit_val + (numer / denom) * (sign.as_i8() as f64))
     }
 

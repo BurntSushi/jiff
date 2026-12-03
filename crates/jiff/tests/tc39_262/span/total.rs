@@ -4,6 +4,21 @@ use crate::tc39_262::Result;
 
 const DAY24: jiff::SpanRelativeTo = jiff::SpanRelativeTo::days_are_24_hours();
 
+/// Source: https://github.com/tc39/test262/blob/44cb9212bee64bec2775f53af2c988662818eb66/test/built-ins/Temporal/Duration/prototype/total/rounding-window.js
+#[test]
+fn month_rounding_window() -> Result {
+    let sp = 1.month().hours(10);
+    assert_eq!(
+        sp.total((Unit::Month, date(2020, 1, 31)))?,
+        1.0134408602150538
+    );
+    assert_eq!(
+        (-sp).total((Unit::Month, date(2020, 3, 31)))?,
+        -1.014367816091954
+    );
+    Ok(())
+}
+
 /// Source: https://github.com/tc39/test262/blob/29c6f7028a683b8259140e7d6352ae0ca6448a85/test/built-ins/Temporal/Duration/prototype/total/balance-negative-result.js
 #[test]
 fn balance_negative_result() -> Result {
