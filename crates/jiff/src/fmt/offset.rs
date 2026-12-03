@@ -104,6 +104,7 @@ from [Temporal's hybrid grammar].
 use jcore::{bounds::Sign, constants as c};
 
 use crate::{
+    SignedDuration,
     error::{Error, ErrorContext, fmt::offset::Error as E},
     fmt::{
         Parsed,
@@ -127,6 +128,18 @@ pub(crate) struct ParsedOffset {
 }
 
 impl ParsedOffset {
+    /// Returns the exact duration when the offset contains fractional seconds.
+    pub(crate) fn fractional_duration(&self) -> Option<SignedDuration> {
+        let ParsedOffsetKind::Numeric(ref numeric) = self.kind else {
+            return None;
+        };
+        let nanos = numeric.nanoseconds.filter(|&nanos| nanos != 0)?;
+        Some(SignedDuration::new(
+            i64::from(numeric.sign * numeric.whole_seconds()),
+            numeric.sign * nanos,
+        ))
+    }
+
     /// Convert a parsed offset into a Jiff offset.
     ///
     /// If the offset was parsed from a Zulu designator, then the offset
@@ -223,19 +236,19 @@ struct Numeric {
 }
 
 impl Numeric {
+    fn whole_seconds(&self) -> i32 {
+        i32::from(self.hours) * c::SECS_PER_HOUR_32
+            + i32::from(self.minutes.unwrap_or(0)) * c::SECS_PER_MIN_32
+            + i32::from(self.seconds.unwrap_or(0))
+    }
+
     /// Convert a parsed numeric offset into a Jiff offset.
     ///
     /// This does rounding based on the fractional nanosecond part. As a
     /// result, if the parsed value would be rounded to a value not in bounds
     /// for a Jiff offset, this returns an error.
     fn to_offset(&self) -> Result<Offset, Error> {
-        let mut seconds = i32::from(self.hours) * c::SECS_PER_HOUR_32;
-        if let Some(part_minutes) = self.minutes {
-            seconds += i32::from(part_minutes) * c::SECS_PER_MIN_32;
-        }
-        if let Some(part_seconds) = self.seconds {
-            seconds += i32::from(part_seconds);
-        }
+        let mut seconds = self.whole_seconds();
         if let Some(part_nanoseconds) = self.nanoseconds {
             if part_nanoseconds >= 500_000_000 {
                 seconds += 1;

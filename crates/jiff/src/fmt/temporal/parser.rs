@@ -137,8 +137,13 @@ impl<'i> ParsedDateTime<'i> {
             .ok_or(E::MissingTimeInTimestamp)?;
         let parsed_offset =
             self.offset.as_ref().ok_or(E::MissingOffsetInTimestamp)?;
-        let offset = parsed_offset.to_offset()?;
         let dt = DateTime::from_parts(self.date.date, time);
+        // Apply the full offset before checking the timestamp bounds. An
+        // `Offset` only has second precision.
+        if let Some(offset) = parsed_offset.fractional_duration() {
+            return Timestamp::from_duration(dt.to_duration() - offset);
+        }
+        let offset = parsed_offset.to_offset()?;
         let timestamp = offset
             .to_timestamp(dt)
             .context(E::ConvertDateTimeToTimestamp { offset })?;
