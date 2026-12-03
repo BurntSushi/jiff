@@ -6547,8 +6547,22 @@ impl Nudge {
         // span eliminates the week units, and so it is expected that
         // `relative_end` might be much bigger (or smaller, for negative spans)
         // than `relative1`.
-        let rounded_nanos =
-            mode.round_by_duration(progress_nanos, increment_nanos)?;
+        // HalfEven needs the parity of the whole increment count, including
+        // the units already present in `span`. Rounding only `progress_nanos`
+        // would treat every tie as if the truncated count were even. Shifting
+        // by one increment when that count is odd preserves the parity while
+        // still using the same integer rounding routine.
+        let parity_nanos = if mode == RoundMode::HalfEven
+            && (truncated / increment_units).rem_euclid(2) == 1
+        {
+            increment_nanos * sign.as_i32()
+        } else {
+            SignedDuration::ZERO
+        };
+        let rounded_nanos = mode.round_by_duration(
+            progress_nanos + parity_nanos,
+            increment_nanos,
+        )? - parity_nanos;
         // If we rounded up, then it's possible we might need to to re-balance
         // our span. (This happens in `bubble`.)
         let grew_big_unit = sign == (rounded_nanos - progress_nanos).sign();
@@ -7158,6 +7172,93 @@ mod tests {
             SpanRound::new().smallest(Unit::Millisecond).relative(&relative);
         let rounded = span.round(options).unwrap();
         span_eq!(rounded, -1.month().days(1));
+    }
+
+    /// Regression test for <https://github.com/BurntSushi/jiff/issues/773>.
+    #[test]
+    fn test_round_relative_calendar_half_even() {
+        let relative = date(2024, 3, 1);
+        for (span, increment, expected) in [
+            (15.days().hours(12), 1, 0.months()),
+            (1.month().days(15), 1, 2.months()),
+            (1.month().days(14), 1, 1.month()),
+            (1.month().days(16), 1, 2.months()),
+            (2.months().days(15).hours(12), 1, 2.months()),
+            (3.months().days(15), 1, 4.months()),
+            (-(1.month().days(15).hours(12)), 1, -2.months()),
+            (-(2.months().days(15).hours(12)), 1, -2.months()),
+            (-(3.months().days(15)), 1, -4.months()),
+            (2.months().days(30).hours(12), 2, 4.months()),
+            (4.months().days(31), 2, 4.months()),
+            (-(2.months().days(30).hours(12)), 2, -4.months()),
+            (-(4.months().days(30).hours(12)), 2, -4.months()),
+        ] {
+            let options = SpanRound::new()
+                .largest(Unit::Month)
+                .smallest(Unit::Month)
+                .increment(increment)
+                .mode(RoundMode::HalfEven)
+                .relative(relative);
+            span_eq!(
+                span.round(options).unwrap(),
+                expected,
+                "{span}, increment {increment}",
+            );
+        }
+
+        let options = SpanRound::new()
+            .largest(Unit::Year)
+            .smallest(Unit::Month)
+            .mode(RoundMode::HalfEven)
+            .relative(relative);
+        span_eq!(11.months().days(14).round(options).unwrap(), 1.year());
+
+        for (span, expected) in [
+            (1.year().days(182).hours(12), 2.years()),
+            (2.years().days(182).hours(12), 2.years()),
+            (-(1.year().days(182).hours(12)), -2.years()),
+            (-(2.years().days(182).hours(12)), -2.years()),
+        ] {
+            let options = SpanRound::new()
+                .largest(Unit::Year)
+                .smallest(Unit::Year)
+                .mode(RoundMode::HalfEven)
+                .relative(date(2024, 1, 1));
+            span_eq!(span.round(options).unwrap(), expected, "{span}");
+        }
+
+        for (span, expected) in [
+            (1.week().days(3).hours(12), 2.weeks()),
+            (2.weeks().days(3).hours(12), 2.weeks()),
+            (-(1.week().days(3).hours(12)), -2.weeks()),
+            (-(2.weeks().days(3).hours(12)), -2.weeks()),
+        ] {
+            let options = SpanRound::new()
+                .largest(Unit::Week)
+                .smallest(Unit::Week)
+                .mode(RoundMode::HalfEven)
+                .relative(date(2024, 3, 1));
+            span_eq!(span.round(options).unwrap(), expected, "{span}");
+        }
+
+        if !crate::tz::db().is_definitively_empty() {
+            let relative = date(2024, 3, 9)
+                .at(0, 0, 0, 0)
+                .in_tz("America/New_York")
+                .unwrap();
+            for (span, expected) in [
+                (1.day().hours(11).minutes(30), 2.days()),
+                (2.days().hours(12), 2.days()),
+                (-(1.day().hours(12)), -2.days()),
+            ] {
+                let options = SpanRound::new()
+                    .largest(Unit::Day)
+                    .smallest(Unit::Day)
+                    .mode(RoundMode::HalfEven)
+                    .relative(&relative);
+                span_eq!(span.round(options).unwrap(), expected, "{span}");
+            }
+        }
     }
 
     #[test]
