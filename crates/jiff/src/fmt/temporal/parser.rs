@@ -58,26 +58,26 @@ impl<'i> ParsedDateTime<'i> {
         offset_conflict: OffsetConflict,
         disambiguation: Disambiguation,
     ) -> Result<ZonedDateTime, Error> {
-        self.to_ambiguous_zoned_datetime(db, offset_conflict)?
+        let tz = self
+            .annotations
+            .to_time_zone_annotation()?
+            .ok_or(E::MissingTimeZoneAnnotation)?
+            .to_time_zone_with(db)?;
+        let Some(ref time) = self.time else {
+            return self.date.date.to_zoned_datetime(tz);
+        };
+        let dt = DateTime::from_parts(self.date.date, time.time);
+        self.to_ambiguous_zoned_datetime(dt, tz, offset_conflict)?
             .disambiguate(disambiguation)
     }
 
     #[cfg_attr(feature = "perf-inline", inline(always))]
     fn to_ambiguous_zoned_datetime(
         &self,
-        db: &TimeZoneDatabase,
+        dt: DateTime,
+        tz: TimeZone,
         offset_conflict: OffsetConflict,
     ) -> Result<AmbiguousZonedDateTime, Error> {
-        let time = self.time.as_ref().map_or(Time::midnight(), |p| p.time);
-        let dt = DateTime::from_parts(self.date.date, time);
-
-        // We always require a time zone when parsing a zoned instant.
-        let tz_annotation = self
-            .annotations
-            .to_time_zone_annotation()?
-            .ok_or(E::MissingTimeZoneAnnotation)?;
-        let tz = tz_annotation.to_time_zone_with(db)?;
-
         // If there's no offset, then our only choice, regardless of conflict
         // resolution preference, is to use the time zone. That is, there is no
         // possible conflict.

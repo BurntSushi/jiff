@@ -8,6 +8,7 @@ pub(crate) enum Error {
     },
     #[cfg(not(feature = "tz-system"))]
     FailedSystem,
+    StartOfDayInGap,
 }
 
 impl From<Error> for error::Error {
@@ -36,6 +37,9 @@ impl core::fmt::Display for Error {
             ),
             #[cfg(not(feature = "tz-system"))]
             FailedSystem => f.write_str("failed to get system time zone"),
+            StartOfDayInGap => f.write_str(
+                "failed to find the start-of-day transition in timestamp range",
+            ),
         }
     }
 }

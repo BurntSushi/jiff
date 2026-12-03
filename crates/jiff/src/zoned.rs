@@ -1114,8 +1114,8 @@ impl ZonedDateTime {
         self.date().day_of_year_no_leap()
     }
 
-    /// Returns the beginning of the day, corresponding to `00:00:00` civil
-    /// time, that this datetime resides in.
+    /// Returns the first instant of the civil date that contains this
+    /// datetime.
     ///
     /// While in nearly all cases the time returned will be `00:00:00`, it is
     /// possible for the time to be different from midnight if there is a time
@@ -1190,9 +1190,7 @@ impl ZonedDateTime {
     /// ```
     #[inline]
     pub fn start_of_day(&self) -> Result<ZonedDateTime, Error> {
-        self.datetime()
-            .start_of_day()
-            .to_zoned_datetime(self.time_zone().clone())
+        self.date().to_zoned_datetime(self.time_zone().clone())
     }
 
     /// Returns the end of the day, corresponding to `23:59:59.999999999` civil
@@ -5005,32 +5003,28 @@ impl ZonedDateTimeRound {
         // work. The grander refactor is something like an `Unzoned` type, but
         // I'm not sure that's really worth it. ---AG
         let start = zdt.start_of_day().context(E::FailedStartOfDay)?;
-        let end = start.tomorrow().context(E::FailedLengthOfDay)?;
-        // I don't believe this is actually possible, since adding 1 day should
-        // always advance the underlying timestamp by some amount. On the
-        // other hand, it's somewhat tricky to reason about this because of the
-        // impact of time zone transition data on the length of a day. So we
-        // conservatively report an error here.
-        //
-        // (The specific problem is that if `day_length` is zero, then our
-        // rounding API will panic because it doesn't know what to do with a
-        // zero increment.)
-        if start.timestamp() == end.timestamp() {
-            return Err(Error::from(E::FailedLengthOfDay));
-        }
+        let end = zdt
+            .date()
+            .tomorrow()
+            .and_then(|date| date.to_zoned_datetime(zdt.time_zone().clone()))
+            .context(E::FailedLengthOfDay)?;
         let day_length =
             end.timestamp().as_duration() - start.timestamp().as_duration();
+        if day_length <= SignedDuration::ZERO {
+            return Err(Error::from(E::FailedLengthOfDay));
+        }
         let progress =
             zdt.timestamp().as_duration() - start.timestamp().as_duration();
-        let rounded =
-            self.round.get_mode().round_by_duration(progress, day_length)?;
-        let nanos = start
-            .timestamp()
-            .as_duration()
-            .checked_add(rounded)
-            .ok_or(E::FailedSpanNanoseconds)?;
-        Ok(Timestamp::from_duration(nanos)?
-            .to_zoned_datetime(zdt.time_zone().clone()))
+        // If a backward transition repeats midnight, this instant can be
+        // after the first start of the next date. Still round to one of the
+        // two original boundaries.
+        let mode = self.round.get_mode();
+        let round_up = match mode {
+            RoundMode::Floor | RoundMode::Trunc => false,
+            RoundMode::Ceil | RoundMode::Expand => !progress.is_zero(),
+            _ => !mode.round_by_duration(progress, day_length)?.is_zero(),
+        };
+        Ok(if round_up { end } else { start })
     }
 }
 
@@ -6230,6 +6224,52 @@ mod tests {
     };
 
     use super::*;
+
+    /// Source: https://github.com/tc39/test262/blob/44cb9212bee64bec2775f53af2c988662818eb66/test/intl402/Temporal/ZonedDateTime/prototype/round/dst-skipped-cross-midnight.js
+    #[test]
+    fn start_of_day_in_gap_across_midnight() {
+        if crate::tz::db().is_definitively_empty() {
+            return;
+        }
+
+        let parse = |s: &str| s.parse::<ZonedDateTime>().unwrap();
+        let start = parse("1919-03-31T00:30-04[America/Toronto]");
+        let before = parse("1919-03-30T11:45-05[America/Toronto]");
+        let after = parse("1919-03-31T12:15-04[America/Toronto]");
+        let next = parse("1919-04-01T00:00-04[America/Toronto]");
+        assert_eq!(date(1919, 3, 31).in_tz("America/Toronto").unwrap(), start);
+        assert_eq!(parse("1919-03-31[America/Toronto]"), start);
+        assert_eq!(parse("1919-03-31T00[America/Toronto]").hour(), 1);
+        assert_eq!(after.start_of_day().unwrap(), start);
+        assert_eq!(before.round(Unit::Day).unwrap(), start);
+        assert_eq!(after.round(Unit::Day).unwrap(), next);
+        let round =
+            ZonedDateTimeRound::from(Unit::Day).mode(RoundMode::HalfTrunc);
+        assert_eq!(after.round(round).unwrap(), start);
+    }
+
+    /// Source: https://github.com/tc39/test262/blob/44cb9212bee64bec2775f53af2c988662818eb66/test/intl402/Temporal/ZonedDateTime/prototype/round/same-date-starts-twice.js
+    #[test]
+    fn round_day_with_repeated_midnight() {
+        if crate::tz::db().is_definitively_empty() {
+            return;
+        }
+
+        let parse = |s: &str| s.parse::<ZonedDateTime>().unwrap();
+        let zdt = parse("2010-03-04T23:10+08[Antarctica/Casey]");
+        let start = parse("2010-03-04T00:00+11[Antarctica/Casey]");
+        let end = parse("2010-03-05T00:00+11[Antarctica/Casey]");
+        for (mode, expected) in [
+            (RoundMode::Floor, &start),
+            (RoundMode::Trunc, &start),
+            (RoundMode::Ceil, &end),
+            (RoundMode::Expand, &end),
+            (RoundMode::HalfExpand, &end),
+        ] {
+            let round = ZonedDateTimeRound::from(Unit::Day).mode(mode);
+            assert_eq!(&zdt.round(round).unwrap(), expected, "{mode:?}");
+        }
+    }
 
     /// Regression test for <https://github.com/BurntSushi/jiff/issues/735>.
     #[test]

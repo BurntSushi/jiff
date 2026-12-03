@@ -1,8 +1,8 @@
 use jcore::tz::{posix, tzif};
 
 use crate::{
-    Timestamp, ZonedDateTime,
-    civil::DateTime,
+    SignedDuration, Timestamp, ZonedDateTime,
+    civil::{Date, DateTime},
     error::{Error, tz::timezone::Error as E},
     tz::{
         ambiguous::{
@@ -1337,6 +1337,36 @@ impl TimeZone {
     #[inline]
     pub fn to_timestamp(&self, dt: DateTime) -> Result<Timestamp, Error> {
         self.to_ambiguous_timestamp(dt).compatible()
+    }
+
+    /// Returns the first instant of a civil date. If a gap skips the whole
+    /// date, this returns the transition that skipped it.
+    pub(crate) fn start_of_day(&self, date: Date) -> Result<Timestamp, Error> {
+        let midnight = DateTime::from(date);
+        let ambiguous = self.to_ambiguous_timestamp(midnight);
+        let AmbiguousOffset::Gap { before, after } = ambiguous.offset() else {
+            return ambiguous.compatible();
+        };
+
+        // Applying the two offsets to midnight brackets the transition:
+        // the earlier result is before the transition, and the later one
+        // is at or after it. Search backward from just past the latter so
+        // a transition at midnight itself is included. Use durations for
+        // the bounds since only the transition has to fit in a Timestamp.
+        let midnight = midnight.to_duration();
+        let lower =
+            midnight - SignedDuration::from_secs(after.seconds().into());
+        let upper =
+            midnight - SignedDuration::from_secs(before.seconds().into());
+        let probe = (upper + SignedDuration::from_nanos(1))
+            .min(Timestamp::MAX.as_duration());
+        let probe = Timestamp::from_duration(probe)?;
+        let transition = self
+            .preceding(probe)
+            .take_while(|t| t.timestamp().as_duration() > lower)
+            .find(|t| t.offset() == after)
+            .ok_or(E::StartOfDayInGap)?;
+        Ok(transition.timestamp())
     }
 
     /// Converts a civil datetime to a possibly ambiguous timestamp in

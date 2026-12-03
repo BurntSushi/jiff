@@ -1094,16 +1094,10 @@ impl Date {
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     ///
-    /// Since this uses
-    /// [`Disambiguation::Compatible`](crate::tz::Disambiguation::Compatible),
-    /// and since that also chooses the "later" time in a forward transition,
-    /// it follows that the date of the returned `ZonedDateTime` will always
-    /// match this civil date. (Unless there is a pathological time zone with a
-    /// 24+ hour transition forward.)
-    ///
-    /// But if a different disambiguation strategy is used, even when only
-    /// dealing with standard one hour transitions, the date returned can be
-    /// different:
+    /// When a forward transition skips midnight, this routine returns the
+    /// instant of the transition. A transition that skips the whole day can
+    /// therefore return a later date. To apply a disambiguation strategy to
+    /// a specific clock time, use a [`DateTime`]:
     ///
     /// ```
     /// use jiff::{civil::date, tz::TimeZone};
@@ -1124,14 +1118,11 @@ impl Date {
         self.to_zoned_datetime(tz)
     }
 
-    /// Converts a civil datetime to a [`ZonedDateTime`] datetime by adding the
-    /// given [`TimeZone`] and setting the clock time to midnight.
+    /// Returns the first instant of this date in the given [`TimeZone`].
     ///
-    /// This is a convenience function for
-    /// `date.to_datetime(midnight).to_zoned_datetime(tz)`. See
-    /// [`DateTime::to_zoned_datetime`] for more details. Note that ambiguous
-    /// datetimes are handled in the same way as
-    /// `DateTime::to_zoned_datetime`.
+    /// If a forward transition skips midnight, this returns the instant of
+    /// the transition. If that transition skips the whole date, the result
+    /// is on a later date.
     ///
     /// In the common case of a time zone being represented as a name string,
     /// like `Australia/Tasmania`, consider using [`Date::in_tz`]
@@ -1164,7 +1155,7 @@ impl Date {
         self,
         tz: TimeZone,
     ) -> Result<ZonedDateTime, Error> {
-        DateTime::from(self).to_zoned_datetime(tz)
+        Ok(tz.start_of_day(self)?.to_zoned_datetime(tz))
     }
 
     /// Given a [`Time`], this constructs a [`DateTime`] value with its time
