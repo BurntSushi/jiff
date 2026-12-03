@@ -1999,9 +1999,10 @@ impl DateTime {
         other: A,
     ) -> Result<Span, Error> {
         let args: DateTimeDifference = other.into();
-        let span = args.until_with_largest_unit(self)?;
+        let largest = args.largest_unit();
+        let span = args.until_with_largest_unit(self, largest)?;
         if args.rounding_may_change_span() {
-            span.round(args.round.relative(self))
+            span.round(args.round.largest(largest).relative(self))
         } else {
             Ok(span)
         }
@@ -2036,13 +2037,18 @@ impl DateTime {
         other: A,
     ) -> Result<Span, Error> {
         let args: DateTimeDifference = other.into();
-        let span = args.until_with_largest_unit(self)?;
+        let largest = args.largest_unit();
+        let span = args.until_with_largest_unit(self, largest)?;
         if args.rounding_may_change_span() {
             // Keep calendar arithmetic in the direction from self to other.
             // Negating before rounding measures a different calendar
             // interval, since months and years vary in length.
-            span.round(args.round.negate_rounding_mode().relative(self))
-                .map(|span| -span)
+            let round = args
+                .round
+                .largest(largest)
+                .negate_rounding_mode()
+                .relative(self);
+            span.round(round).map(|span| -span)
         } else {
             Ok(-span)
         }
@@ -3267,16 +3273,25 @@ impl DateTimeDifference {
         self.round.rounding_may_change_span()
     }
 
-    /// Returns the span of time from `dt1` to the datetime in this
-    /// configuration. The biggest units allowed are determined by the
-    /// `smallest` and `largest` settings, but defaults to `Unit::Day`.
+    /// Resolves the largest unit for both computing and rounding the
+    /// difference. If left unset, it defaults to days or the smallest unit,
+    /// whichever is larger.
     #[inline]
-    fn until_with_largest_unit(&self, dt1: DateTime) -> Result<Span, Error> {
-        let dt2 = self.datetime;
-        let largest = self
-            .round
+    fn largest_unit(&self) -> Unit {
+        self.round
             .get_largest()
-            .unwrap_or_else(|| self.round.get_smallest().max(Unit::Day));
+            .unwrap_or_else(|| self.round.get_smallest().max(Unit::Day))
+    }
+
+    /// Returns the span from `dt1` to the datetime in this configuration,
+    /// balanced up to the given largest unit.
+    #[inline]
+    fn until_with_largest_unit(
+        &self,
+        dt1: DateTime,
+        largest: Unit,
+    ) -> Result<Span, Error> {
+        let dt2 = self.datetime;
         if largest <= Unit::Day {
             let diff = dt2.to_duration() - dt1.to_duration();
             // Note that this can fail! If largest unit is nanoseconds and the
@@ -4635,6 +4650,26 @@ mod tests {
             span_eq!(since(x, y), x_since_y.months(), "{mode:?}");
             span_eq!(since(y, x), y_since_x.months(), "{mode:?}");
         }
+    }
+
+    #[test]
+    fn difference_rounds_up_to_a_day_by_default() {
+        let start = date(2024, 1, 1).at(0, 0, 0, 0);
+        let end = date(2024, 1, 1).at(23, 59, 59, 999_999_999);
+        let options = |dt| {
+            DateTimeDifference::new(dt)
+                .increment(5)
+                .mode(crate::RoundMode::HalfEven)
+        };
+
+        span_eq!(start.until(options(end)).unwrap(), 1.day());
+        span_eq!(end.until(options(start)).unwrap(), -1.day());
+        span_eq!(end.since(options(start)).unwrap(), 1.day());
+        span_eq!(start.since(options(end)).unwrap(), -1.day());
+        span_eq!(
+            start.until(options(end).largest(Unit::Hour)).unwrap(),
+            24.hours(),
+        );
     }
 
     #[test]
