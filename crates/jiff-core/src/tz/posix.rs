@@ -382,84 +382,47 @@ impl TimeZone {
     /// entirely).
     pub fn to_ambiguous_timestamp(&self, dt: DateTime) -> AmbiguousTimestamp {
         let std_offset = self.std_offset;
-        let Some(dst_info) = self.dst_info_wall_at(dt) else {
+        let Some(dst) =
+            self.dst.as_ref().filter(|dst| dst.offset != std_offset)
+        else {
             return AmbiguousOffset::Unambiguous { offset: std_offset }
                 .into_ambiguous_timestamp(dt);
         };
-        let dst_offset = dst_info.offset();
-        if dst_info.all_year {
-            return AmbiguousOffset::Unambiguous { offset: dst_offset }
-                .into_ambiguous_timestamp(dt);
-        }
-        let diff = std_offset.until(dst_offset);
-        // When the difference between DST and standard is positive, that means
-        // STD->DST results in a gap while DST->STD results in a fold. However,
-        // when the difference is negative, that means STD->DST results in a
-        // fold while DST->STD results in a gap. The former is by far the most
-        // common. The latter is a bit weird, but real cases do exist. For
-        // example, Dublin has DST in winter (UTC+01) and STD in the summer
-        // (UTC+00).
-        //
-        // When the difference is zero, then we have a weird POSIX time zone
-        // where a DST transition rule was specified, but was set to explicitly
-        // be the same as STD. In this case, there can be no ambiguity. (The
-        // zero case is strictly redundant. Both the diff < 0 and diff > 0
-        // cases handle the zero case correctly. But we write it out for
-        // clarity.)
-        let ambiguous_offset = if diff == 0 {
-            debug_assert_eq!(std_offset, dst_offset);
-            AmbiguousOffset::Unambiguous { offset: std_offset }
-        } else if diff.is_negative() {
-            // For DST transitions that always move behind one hour, ambiguous
-            // timestamps only occur when the given civil datetime falls in the
-            // standard time range.
-            if dst_info.in_dst(dt) {
-                AmbiguousOffset::Unambiguous { offset: dst_offset }
-            } else {
-                let fold_start = dst_info.start.saturating_add_seconds(diff);
-                let gap_end =
-                    dst_info.end.saturating_add_seconds(diff.saturating_neg());
-                if fold_start <= dt && dt < dst_info.start {
-                    AmbiguousOffset::Fold {
-                        before: std_offset,
-                        after: dst_offset,
-                    }
-                } else if dst_info.end <= dt && dt < gap_end {
-                    AmbiguousOffset::Gap {
-                        before: dst_offset,
-                        after: std_offset,
-                    }
-                } else {
-                    AmbiguousOffset::Unambiguous { offset: std_offset }
-                }
-            }
+        let dst_offset = dst.offset;
+
+        // Check each possible UTC datetime against the same rules as
+        // to_offset. A neighboring year's rule can affect either candidate.
+        // Work with civil datetimes since the caller may inspect offsets
+        // even when the corresponding timestamp would be out of range.
+        let std_utc = dt.saturating_add_seconds(-std_offset.seconds());
+        let dst_utc = dt.saturating_add_seconds(-dst_offset.seconds());
+        let std_year = std_utc.date().year();
+        let dst_year = dst_utc.date().year();
+
+        // Both unwraps below are safe because the guard above establishes
+        // that a DST rule is present, which is all dst_info_utc requires.
+        let std_info = self.dst_info_utc(std_year).unwrap();
+        let std_valid = !self.in_dst_utc(std_utc, &std_info);
+        let dst_valid = if dst_year == std_year {
+            self.in_dst_utc(dst_utc, &std_info)
         } else {
-            // For DST transitions that always move ahead one hour, ambiguous
-            // timestamps only occur when the given civil datetime falls in the
-            // DST range.
-            if !dst_info.in_dst(dt) {
+            self.in_dst_utc(dst_utc, &self.dst_info_utc(dst_year).unwrap())
+        };
+
+        // A fold moves the clock backward, from the larger offset to the
+        // smaller one. A gap moves it forward.
+        let low = std_offset.min(dst_offset);
+        let high = std_offset.max(dst_offset);
+        let ambiguous_offset = match (std_valid, dst_valid) {
+            (true, false) => {
                 AmbiguousOffset::Unambiguous { offset: std_offset }
-            } else {
-                // PERF: I wonder if it makes sense to pre-compute these?
-                // Probably not, because we have to do it based on year of
-                // datetime given. But if we ever add a "caching" layer for
-                // POSIX time zones, then it might be worth adding these to it.
-                let gap_end = dst_info.start.saturating_add_seconds(diff);
-                let fold_start =
-                    dst_info.end.saturating_add_seconds(diff.saturating_neg());
-                if dst_info.start <= dt && dt < gap_end {
-                    AmbiguousOffset::Gap {
-                        before: std_offset,
-                        after: dst_offset,
-                    }
-                } else if fold_start <= dt && dt < dst_info.end {
-                    AmbiguousOffset::Fold {
-                        before: dst_offset,
-                        after: std_offset,
-                    }
-                } else {
-                    AmbiguousOffset::Unambiguous { offset: dst_offset }
-                }
+            }
+            (false, true) => {
+                AmbiguousOffset::Unambiguous { offset: dst_offset }
+            }
+            (true, true) => AmbiguousOffset::Fold { before: high, after: low },
+            (false, false) => {
+                AmbiguousOffset::Gap { before: low, after: high }
             }
         };
         ambiguous_offset.into_ambiguous_timestamp(dt)
@@ -600,52 +563,6 @@ impl TimeZone {
         // DST time ends with respect to DST time, so offset it by the DST
         // offset.
         let end = dst.rule.end.to_datetime(year, dst.offset);
-        let all_year = dst.is_all_year(self.std_offset);
-        Some(DstInfo { dst, start, end, all_year })
-    }
-
-    /// A gap or fold can extend into a neighboring calendar year. Select
-    /// that rule year's wall-clock interval when its ambiguity contains `dt`.
-    fn dst_info_wall_at(&self, dt: DateTime) -> Option<DstInfo<'_>> {
-        let year = dt.date().year();
-        let info = self.dst_info_wall(year)?;
-        let diff = self.std_offset.until(info.offset());
-        if info.all_year
-            || diff == 0
-            || !matches!(dt.date().month(), 1 | 12)
-            || !info.needs_neighbor_years()
-        {
-            return Some(info);
-        }
-        for other_year in [year - 1, year + 1] {
-            if !(Date::MIN.year()..=Date::MAX.year()).contains(&other_year) {
-                continue;
-            }
-            let other = self.dst_info_wall(other_year)?;
-            for (before, after) in [
-                (other.start, other.start.saturating_add_seconds(diff)),
-                (other.end, other.end.saturating_add_seconds(-diff)),
-            ] {
-                if (before.min(after)..before.max(after)).contains(&dt) {
-                    return Some(other);
-                }
-            }
-        }
-        Some(info)
-    }
-
-    /// Returns the range in which DST occurs.
-    ///
-    /// The civil datetimes returned are in "wall clock time." That is, they
-    /// represent the transitions as they are seen from humans reading a clock
-    /// within the geographic location of that time zone.
-    fn dst_info_wall(&self, year: i16) -> Option<DstInfo<'_>> {
-        let dst = self.dst.as_ref()?;
-        // POSIX time zones express their DST transitions in terms of wall
-        // clock time. Since this method specifically is returning wall
-        // clock times, we don't want to offset our datetimes at all.
-        let start = dst.rule.start.to_datetime(year, Offset::UTC);
-        let end = dst.rule.end.to_datetime(year, Offset::UTC);
         let all_year = dst.is_all_year(self.std_offset);
         Some(DstInfo { dst, start, end, all_year })
     }
@@ -812,23 +729,15 @@ struct DstInfo<'a> {
     /// Whether DST is permanent. In this case, `start` and `end` do not
     /// represent actual transitions or limit when DST applies.
     all_year: bool,
-    /// The start time (inclusive) that DST begins.
+    /// The time in UTC that DST begins (inclusive).
     ///
     /// Note that this may be greater than `end`. This tends to happen in the
     /// southern hemisphere.
-    ///
-    /// Note also that this may be in UTC or in wall clock civil
-    /// time. It depends on whether `TimeZone::dst_info_utc` or
-    /// `TimeZone::dst_info_wall` was used.
     start: DateTime,
-    /// The end time (exclusive) that DST ends.
+    /// The time in UTC that DST ends (exclusive).
     ///
     /// Note that this may be less than `start`. This tends to happen in the
     /// southern hemisphere.
-    ///
-    /// Note also that this may be in UTC or in wall clock civil
-    /// time. It depends on whether `TimeZone::dst_info_utc` or
-    /// `TimeZone::dst_info_wall` was used.
     end: DateTime,
 }
 
@@ -3501,6 +3410,40 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    /// Regression test for <https://github.com/BurntSushi/jiff/issues/778>.
+    #[test]
+    fn offsets_near_rule_year_boundary() {
+        for (spec, dt, hours) in [
+            ("STD9DST8,0/-2,1/1", date(1994, 12, 31).at(23, 0, 0, 0), -8),
+            (
+                "STD19DST17,363/21,1/-48",
+                date(1999, 12, 30).at(22, 0, 0, 0),
+                -19,
+            ),
+            (
+                "STD-2DST-1,M1.1.4/-48,J363/24",
+                date(2025, 12, 29).at(23, 0, 0, 0),
+                1,
+            ),
+        ] {
+            let tz = posix_time_zone(spec);
+            let offset = off(hours * 3600);
+            for candidate in [tz.std_offset, tz.dst.as_ref().unwrap().offset] {
+                let ts = dt.to_timestamp(candidate).unwrap();
+                assert_eq!(
+                    tz.to_offset(ts) == candidate,
+                    candidate == offset,
+                    "{spec}: {dt:?} with {candidate:?}",
+                );
+            }
+            assert_eq!(
+                tz.to_ambiguous_timestamp(dt).offset(),
+                AmbiguousOffset::Unambiguous { offset },
+                "{spec}: {dt:?}",
+            );
         }
     }
 
