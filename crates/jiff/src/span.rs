@@ -707,16 +707,16 @@ pub(crate) use span_eq;
 pub struct Span {
     sign: Sign,
     units: UnitSet,
-    years: i16,
-    months: i32,
-    weeks: i32,
-    days: i32,
-    hours: i32,
-    minutes: i64,
-    seconds: i64,
-    milliseconds: i64,
-    microseconds: i64,
-    nanoseconds: i64,
+    years: u16,
+    months: u32,
+    weeks: u32,
+    days: u32,
+    hours: u32,
+    minutes: u64,
+    seconds: u64,
+    milliseconds: u64,
+    microseconds: u64,
+    nanoseconds: u64,
 }
 
 /// Infallible routines for setting units on a `Span`.
@@ -899,8 +899,8 @@ impl Span {
     #[inline]
     pub fn try_years<I: Into<i64>>(self, years: I) -> Result<Span, Error> {
         let years = b::SpanYears::check(years.into())?;
-        let mut span = self.years_unchecked(years.abs());
-        span.sign = self.resign(years, &span);
+        let mut span = self.years_unchecked(years.unsigned_abs());
+        span.set_sign_raw(self.resign(years, &span));
         Ok(span)
     }
 
@@ -916,8 +916,8 @@ impl Span {
     #[inline]
     pub fn try_months<I: Into<i64>>(self, months: I) -> Result<Span, Error> {
         let months = b::SpanMonths::check(months.into())?;
-        let mut span = self.months_unchecked(months.abs());
-        span.sign = self.resign(months, &span);
+        let mut span = self.months_unchecked(months.unsigned_abs());
+        span.set_sign_raw(self.resign(months, &span));
         Ok(span)
     }
 
@@ -933,8 +933,8 @@ impl Span {
     #[inline]
     pub fn try_weeks<I: Into<i64>>(self, weeks: I) -> Result<Span, Error> {
         let weeks = b::SpanWeeks::check(weeks.into())?;
-        let mut span = self.weeks_unchecked(weeks.abs());
-        span.sign = self.resign(weeks, &span);
+        let mut span = self.weeks_unchecked(weeks.unsigned_abs());
+        span.set_sign_raw(self.resign(weeks, &span));
         Ok(span)
     }
 
@@ -950,8 +950,8 @@ impl Span {
     #[inline]
     pub fn try_days<I: Into<i64>>(self, days: I) -> Result<Span, Error> {
         let days = b::SpanDays::check(days.into())?;
-        let mut span = self.days_unchecked(days.abs());
-        span.sign = self.resign(days, &span);
+        let mut span = self.days_unchecked(days.unsigned_abs());
+        span.set_sign_raw(self.resign(days, &span));
         Ok(span)
     }
 
@@ -967,8 +967,8 @@ impl Span {
     #[inline]
     pub fn try_hours<I: Into<i64>>(self, hours: I) -> Result<Span, Error> {
         let hours = b::SpanHours::check(hours.into())?;
-        let mut span = self.hours_unchecked(hours.abs());
-        span.sign = self.resign(hours, &span);
+        let mut span = self.hours_unchecked(hours.unsigned_abs());
+        span.set_sign_raw(self.resign(hours, &span));
         Ok(span)
     }
 
@@ -984,8 +984,8 @@ impl Span {
     #[inline]
     pub fn try_minutes<I: Into<i64>>(self, minutes: I) -> Result<Span, Error> {
         let minutes = b::SpanMinutes::check(minutes.into())?;
-        let mut span = self.minutes_unchecked(minutes.abs());
-        span.sign = self.resign(minutes, &span);
+        let mut span = self.minutes_unchecked(minutes.unsigned_abs());
+        span.set_sign_raw(self.resign(minutes, &span));
         Ok(span)
     }
 
@@ -1001,8 +1001,8 @@ impl Span {
     #[inline]
     pub fn try_seconds<I: Into<i64>>(self, seconds: I) -> Result<Span, Error> {
         let seconds = b::SpanSeconds::check(seconds.into())?;
-        let mut span = self.seconds_unchecked(seconds.abs());
-        span.sign = self.resign(seconds, &span);
+        let mut span = self.seconds_unchecked(seconds.unsigned_abs());
+        span.set_sign_raw(self.resign(seconds, &span));
         Ok(span)
     }
 
@@ -1022,8 +1022,9 @@ impl Span {
         milliseconds: I,
     ) -> Result<Span, Error> {
         let milliseconds = b::SpanMilliseconds::check(milliseconds.into())?;
-        let mut span = self.milliseconds_unchecked(milliseconds.abs());
-        span.sign = self.resign(milliseconds, &span);
+        let mut span =
+            self.milliseconds_unchecked(milliseconds.unsigned_abs());
+        span.set_sign_raw(self.resign(milliseconds, &span));
         Ok(span)
     }
 
@@ -1043,8 +1044,9 @@ impl Span {
         microseconds: I,
     ) -> Result<Span, Error> {
         let microseconds = b::SpanMicroseconds::check(microseconds.into())?;
-        let mut span = self.microseconds_unchecked(microseconds.abs());
-        span.sign = self.resign(microseconds, &span);
+        let mut span =
+            self.microseconds_unchecked(microseconds.unsigned_abs());
+        span.set_sign_raw(self.resign(microseconds, &span));
         Ok(span)
     }
 
@@ -1071,8 +1073,8 @@ impl Span {
         nanoseconds: I,
     ) -> Result<Span, Error> {
         let nanoseconds = b::SpanNanoseconds::check(nanoseconds.into())?;
-        let mut span = self.nanoseconds_unchecked(nanoseconds.abs());
-        span.sign = self.resign(nanoseconds, &span);
+        let mut span = self.nanoseconds_unchecked(nanoseconds.unsigned_abs());
+        span.set_sign_raw(self.resign(nanoseconds, &span));
         Ok(span)
     }
 }
@@ -1098,7 +1100,7 @@ impl Span {
     /// ```
     #[inline]
     pub fn get_years(&self) -> i16 {
-        self.sign * self.years
+        self.get_sign() * self.get_years_raw()
     }
 
     /// Returns the number of month units in this span.
@@ -1120,7 +1122,7 @@ impl Span {
     /// ```
     #[inline]
     pub fn get_months(&self) -> i32 {
-        self.sign * self.months
+        self.get_sign() * self.get_months_raw()
     }
 
     /// Returns the number of week units in this span.
@@ -1142,7 +1144,7 @@ impl Span {
     /// ```
     #[inline]
     pub fn get_weeks(&self) -> i32 {
-        self.sign * self.weeks
+        self.get_sign() * self.get_weeks_raw()
     }
 
     /// Returns the number of day units in this span.
@@ -1166,7 +1168,7 @@ impl Span {
     /// ```
     #[inline]
     pub fn get_days(&self) -> i32 {
-        self.sign * self.days
+        self.get_sign() * self.get_days_raw()
     }
 
     /// Returns the number of hour units in this span.
@@ -1188,7 +1190,7 @@ impl Span {
     /// ```
     #[inline]
     pub fn get_hours(&self) -> i32 {
-        self.sign * self.hours
+        self.get_sign() * self.get_hours_raw()
     }
 
     /// Returns the number of minute units in this span.
@@ -1210,7 +1212,7 @@ impl Span {
     /// ```
     #[inline]
     pub fn get_minutes(&self) -> i64 {
-        self.sign * self.minutes
+        self.get_sign() * self.get_minutes_raw()
     }
 
     /// Returns the number of second units in this span.
@@ -1232,7 +1234,7 @@ impl Span {
     /// ```
     #[inline]
     pub fn get_seconds(&self) -> i64 {
-        self.sign * self.seconds
+        self.get_sign() * self.get_seconds_raw()
     }
 
     /// Returns the number of millisecond units in this span.
@@ -1254,7 +1256,7 @@ impl Span {
     /// ```
     #[inline]
     pub fn get_milliseconds(&self) -> i64 {
-        self.sign * self.milliseconds
+        self.get_sign() * self.get_milliseconds_raw()
     }
 
     /// Returns the number of microsecond units in this span.
@@ -1277,7 +1279,7 @@ impl Span {
     /// ```
     #[inline]
     pub fn get_microseconds(&self) -> i64 {
-        self.sign * self.microseconds
+        self.get_sign() * self.get_microseconds_raw()
     }
 
     /// Returns the number of nanosecond units in this span.
@@ -1299,7 +1301,7 @@ impl Span {
     /// ```
     #[inline]
     pub fn get_nanoseconds(&self) -> i64 {
-        self.sign * self.nanoseconds
+        self.get_sign() * self.get_nanoseconds_raw()
     }
 }
 
@@ -1324,7 +1326,7 @@ impl Span {
         if self.is_zero() {
             return self;
         }
-        Span { sign: Sign::Positive, ..self }
+        self.sign_unchecked(Sign::Positive)
     }
 
     /// Returns a new span that negates this span.
@@ -1358,7 +1360,7 @@ impl Span {
     /// ```
     #[inline]
     pub fn negate(self) -> Span {
-        Span { sign: -self.sign, ..self }
+        self.sign_unchecked(-self.get_sign())
     }
 
     /// Returns the "sign number" or "signum" of this span.
@@ -1367,7 +1369,7 @@ impl Span {
     /// `0` when this span is zero and `1` when this span is positive.
     #[inline]
     pub fn signum(&self) -> i8 {
-        self.sign.signum()
+        self.get_sign().signum()
     }
 
     /// Returns true if and only if this span is positive.
@@ -1419,7 +1421,7 @@ impl Span {
     /// ```
     #[inline]
     pub fn is_zero(&self) -> bool {
-        self.sign.is_zero()
+        self.get_sign().is_zero()
     }
 
     /// Returns this `Span` as a value with a type that implements the
@@ -1502,7 +1504,7 @@ impl Span {
         } else if rhs == 1 {
             return Ok(this);
         }
-        this.sign = this.sign * Sign::from(rhs);
+        this.set_sign_raw(this.get_sign() * Sign::from(rhs));
         // This can only fail when `rhs == i64::MIN`, which is out of bounds
         // for all possible span units (including nanoseconds).
         let rhs = rhs.checked_abs().ok_or_else(b::SpanMultiple::error)?;
@@ -1515,51 +1517,66 @@ impl Span {
         // actually going to multiply with it. If our span has non-zero years,
         // then our multiple can't exceed the bounds of `SpanYears`, otherwise
         // it is guaranteed to overflow.
-        if this.years != 0 {
+        let years = this.get_years_raw();
+        if years != 0 {
             let rhs = b::SpanYears::check(rhs)?;
-            this.years = b::SpanYears::checked_mul(this.years, rhs)?;
+            let years = b::SpanYears::checked_mul(years, rhs)?;
+            this.set_years_raw(years as u16);
         }
-        if this.months != 0 {
+        let months = this.get_months_raw();
+        if months != 0 {
             let rhs = b::SpanMonths::check(rhs)?;
-            this.months = b::SpanMonths::checked_mul(this.months, rhs)?;
+            let months = b::SpanMonths::checked_mul(months, rhs)?;
+            this.set_months_raw(months as u32);
         }
-        if this.weeks != 0 {
+        let weeks = this.get_weeks_raw();
+        if weeks != 0 {
             let rhs = b::SpanWeeks::check(rhs)?;
-            this.weeks = b::SpanWeeks::checked_mul(this.weeks, rhs)?;
+            let weeks = b::SpanWeeks::checked_mul(weeks, rhs)?;
+            this.set_weeks_raw(weeks as u32);
         }
-        if this.days != 0 {
+        let days = this.get_days_raw();
+        if days != 0 {
             let rhs = b::SpanDays::check(rhs)?;
-            this.days = b::SpanDays::checked_mul(this.days, rhs)?;
+            let days = b::SpanDays::checked_mul(days, rhs)?;
+            this.set_days_raw(days as u32);
         }
-        if this.hours != 0 {
+        let hours = this.get_hours_raw();
+        if hours != 0 {
             let rhs = b::SpanHours::check(rhs)?;
-            this.hours = b::SpanHours::checked_mul(this.hours, rhs)?;
+            let hours = b::SpanHours::checked_mul(hours, rhs)?;
+            this.set_hours_raw(hours as u32);
         }
-        if this.minutes != 0 {
-            this.minutes = b::SpanMinutes::checked_mul(this.minutes, rhs)?;
+        let minutes = this.get_minutes_raw();
+        if minutes != 0 {
+            let minutes = b::SpanMinutes::checked_mul(minutes, rhs)?;
+            this.set_minutes_raw(minutes as u64);
         }
-        if this.seconds != 0 {
-            this.seconds = b::SpanSeconds::checked_mul(this.seconds, rhs)?;
+        let seconds = this.get_seconds_raw();
+        if seconds != 0 {
+            let seconds = b::SpanSeconds::checked_mul(seconds, rhs)?;
+            this.set_seconds_raw(seconds as u64);
         }
-        if this.milliseconds != 0 {
-            this.milliseconds =
-                b::SpanMilliseconds::checked_mul(this.milliseconds, rhs)?;
+        let milliseconds = this.get_milliseconds_raw();
+        if milliseconds != 0 {
+            let milliseconds =
+                b::SpanMilliseconds::checked_mul(milliseconds, rhs)?;
+            this.set_milliseconds_raw(milliseconds as u64);
         }
-        if this.microseconds != 0 {
-            this.microseconds =
-                b::SpanMicroseconds::checked_mul(this.microseconds, rhs)?;
+        let microseconds = this.get_microseconds_raw();
+        if microseconds != 0 {
+            let microseconds =
+                b::SpanMicroseconds::checked_mul(microseconds, rhs)?;
+            this.set_microseconds_raw(microseconds as u64);
         }
-        if this.nanoseconds != 0 {
-            this.nanoseconds =
-                b::SpanNanoseconds::checked_mul(this.nanoseconds, rhs)?;
+        let nanoseconds = this.get_nanoseconds_raw();
+        if nanoseconds != 0 {
+            let nanoseconds =
+                b::SpanNanoseconds::checked_mul(nanoseconds, rhs)?;
+            this.set_nanoseconds_raw(nanoseconds as u64);
         }
-        // N.B. We don't need to update `this.units` here since it shouldn't
-        // change. The only way it could is if a unit goes from zero to
-        // non-zero (which can't happen, because multiplication by zero is
-        // always zero), or if a unit goes from non-zero to zero. That also
-        // can't happen because we handle the case of the factor being zero
-        // specially above, and it returns a `Span` will all units zero
-        // correctly.
+        // A non-zero factor preserves which units are zero, so we do not
+        // need to update the unit set.
         Ok(this)
     }
 
@@ -2538,61 +2555,6 @@ impl Span {
     }
 
     #[inline]
-    pub(crate) fn get_years_unsigned(&self) -> u16 {
-        self.years as u16
-    }
-
-    #[inline]
-    pub(crate) fn get_months_unsigned(&self) -> u32 {
-        self.months as u32
-    }
-
-    #[inline]
-    pub(crate) fn get_weeks_unsigned(&self) -> u32 {
-        self.weeks as u32
-    }
-
-    #[inline]
-    pub(crate) fn get_days_unsigned(&self) -> u32 {
-        self.days as u32
-    }
-
-    #[inline]
-    pub(crate) fn get_hours_unsigned(&self) -> u32 {
-        self.hours as u32
-    }
-
-    #[inline]
-    pub(crate) fn get_minutes_unsigned(&self) -> u64 {
-        self.minutes as u64
-    }
-
-    #[inline]
-    pub(crate) fn get_seconds_unsigned(&self) -> u64 {
-        self.seconds as u64
-    }
-
-    #[inline]
-    pub(crate) fn get_milliseconds_unsigned(&self) -> u64 {
-        self.milliseconds as u64
-    }
-
-    #[inline]
-    pub(crate) fn get_microseconds_unsigned(&self) -> u64 {
-        self.microseconds as u64
-    }
-
-    #[inline]
-    pub(crate) fn get_nanoseconds_unsigned(&self) -> u64 {
-        self.nanoseconds as u64
-    }
-
-    #[inline]
-    fn get_sign(&self) -> Sign {
-        self.sign
-    }
-
-    #[inline]
     fn get_unit(&self, unit: Unit) -> i64 {
         match unit {
             Unit::Year => self.get_years().into(),
@@ -2609,85 +2571,268 @@ impl Span {
     }
 }
 
-/// Crate internal APIs that permit setting units without checks.
+/// Access to the storage for a span.
 ///
-/// Callers should be very careful when using these. These notably also do
-/// not handle updating the sign on the `Span` and require the precisely
-/// correct integer primitive.
+/// The unit fields store magnitudes that fit in the corresponding signed
+/// types. The raw getters return those magnitudes without applying the
+/// span's sign. Callers of the raw unit setters must pass in-range magnitudes
+/// and update the sign and unit set when needed.
 impl Span {
     #[inline]
-    pub(crate) fn years_unchecked(mut self, years: i16) -> Span {
+    fn get_sign(&self) -> Sign {
+        self.sign
+    }
+
+    #[inline]
+    fn set_sign_raw(&mut self, sign: Sign) {
+        self.sign = sign;
+    }
+
+    /// Returns the set of units on this `Span`.
+    #[inline]
+    pub(crate) fn units(&self) -> UnitSet {
+        self.units
+    }
+
+    #[inline]
+    fn set_units_raw(&mut self, units: UnitSet) {
+        self.units = units;
+    }
+
+    #[inline]
+    fn get_years_raw(&self) -> i16 {
+        self.get_years_unsigned() as i16
+    }
+
+    #[inline]
+    pub(crate) fn get_years_unsigned(&self) -> u16 {
+        self.years
+    }
+
+    #[inline]
+    fn set_years_raw(&mut self, years: u16) {
         self.years = years;
-        self.units = self.units.set(Unit::Year, years == 0);
-        self
     }
 
     #[inline]
-    pub(crate) fn months_unchecked(mut self, months: i32) -> Span {
+    fn get_months_raw(&self) -> i32 {
+        self.get_months_unsigned() as i32
+    }
+
+    #[inline]
+    pub(crate) fn get_months_unsigned(&self) -> u32 {
+        self.months
+    }
+
+    #[inline]
+    fn set_months_raw(&mut self, months: u32) {
         self.months = months;
-        self.units = self.units.set(Unit::Month, months == 0);
-        self
     }
 
     #[inline]
-    pub(crate) fn weeks_unchecked(mut self, weeks: i32) -> Span {
+    fn get_weeks_raw(&self) -> i32 {
+        self.get_weeks_unsigned() as i32
+    }
+
+    #[inline]
+    pub(crate) fn get_weeks_unsigned(&self) -> u32 {
+        self.weeks
+    }
+
+    #[inline]
+    fn set_weeks_raw(&mut self, weeks: u32) {
         self.weeks = weeks;
-        self.units = self.units.set(Unit::Week, weeks == 0);
-        self
     }
 
     #[inline]
-    pub(crate) fn days_unchecked(mut self, days: i32) -> Span {
+    fn get_days_raw(&self) -> i32 {
+        self.get_days_unsigned() as i32
+    }
+
+    #[inline]
+    pub(crate) fn get_days_unsigned(&self) -> u32 {
+        self.days
+    }
+
+    #[inline]
+    fn set_days_raw(&mut self, days: u32) {
         self.days = days;
-        self.units = self.units.set(Unit::Day, days == 0);
-        self
     }
 
     #[inline]
-    pub(crate) fn hours_unchecked(mut self, hours: i32) -> Span {
+    fn get_hours_raw(&self) -> i32 {
+        self.get_hours_unsigned() as i32
+    }
+
+    #[inline]
+    pub(crate) fn get_hours_unsigned(&self) -> u32 {
+        self.hours
+    }
+
+    #[inline]
+    fn set_hours_raw(&mut self, hours: u32) {
         self.hours = hours;
-        self.units = self.units.set(Unit::Hour, hours == 0);
-        self
     }
 
     #[inline]
-    pub(crate) fn minutes_unchecked(mut self, minutes: i64) -> Span {
+    fn get_minutes_raw(&self) -> i64 {
+        self.get_minutes_unsigned() as i64
+    }
+
+    #[inline]
+    pub(crate) fn get_minutes_unsigned(&self) -> u64 {
+        self.minutes
+    }
+
+    #[inline]
+    fn set_minutes_raw(&mut self, minutes: u64) {
         self.minutes = minutes;
-        self.units = self.units.set(Unit::Minute, minutes == 0);
-        self
     }
 
     #[inline]
-    pub(crate) fn seconds_unchecked(mut self, seconds: i64) -> Span {
+    fn get_seconds_raw(&self) -> i64 {
+        self.get_seconds_unsigned() as i64
+    }
+
+    #[inline]
+    pub(crate) fn get_seconds_unsigned(&self) -> u64 {
+        self.seconds
+    }
+
+    #[inline]
+    fn set_seconds_raw(&mut self, seconds: u64) {
         self.seconds = seconds;
-        self.units = self.units.set(Unit::Second, seconds == 0);
-        self
     }
 
     #[inline]
-    pub(crate) fn milliseconds_unchecked(mut self, milliseconds: i64) -> Span {
+    fn get_milliseconds_raw(&self) -> i64 {
+        self.get_milliseconds_unsigned() as i64
+    }
+
+    #[inline]
+    pub(crate) fn get_milliseconds_unsigned(&self) -> u64 {
+        self.milliseconds
+    }
+
+    #[inline]
+    fn set_milliseconds_raw(&mut self, milliseconds: u64) {
         self.milliseconds = milliseconds;
-        self.units = self.units.set(Unit::Millisecond, milliseconds == 0);
-        self
     }
 
     #[inline]
-    pub(crate) fn microseconds_unchecked(mut self, microseconds: i64) -> Span {
+    fn get_microseconds_raw(&self) -> i64 {
+        self.get_microseconds_unsigned() as i64
+    }
+
+    #[inline]
+    pub(crate) fn get_microseconds_unsigned(&self) -> u64 {
+        self.microseconds
+    }
+
+    #[inline]
+    fn set_microseconds_raw(&mut self, microseconds: u64) {
         self.microseconds = microseconds;
-        self.units = self.units.set(Unit::Microsecond, microseconds == 0);
-        self
     }
 
     #[inline]
-    pub(crate) fn nanoseconds_unchecked(mut self, nanoseconds: i64) -> Span {
+    fn get_nanoseconds_raw(&self) -> i64 {
+        self.get_nanoseconds_unsigned() as i64
+    }
+
+    #[inline]
+    pub(crate) fn get_nanoseconds_unsigned(&self) -> u64 {
+        self.nanoseconds
+    }
+
+    #[inline]
+    fn set_nanoseconds_raw(&mut self, nanoseconds: u64) {
         self.nanoseconds = nanoseconds;
-        self.units = self.units.set(Unit::Nanosecond, nanoseconds == 0);
+    }
+}
+
+/// Crate internal APIs that set validated unit magnitudes and update the
+/// unit set. Callers are responsible for updating the sign.
+impl Span {
+    #[inline]
+    pub(crate) fn years_unchecked(mut self, years: u16) -> Span {
+        self.set_years_raw(years);
+        self.set_units_raw(self.units().set(Unit::Year, years == 0));
         self
     }
 
     #[inline]
-    pub(crate) fn sign_unchecked(self, sign: Sign) -> Span {
-        Span { sign, ..self }
+    pub(crate) fn months_unchecked(mut self, months: u32) -> Span {
+        self.set_months_raw(months);
+        self.set_units_raw(self.units().set(Unit::Month, months == 0));
+        self
+    }
+
+    #[inline]
+    pub(crate) fn weeks_unchecked(mut self, weeks: u32) -> Span {
+        self.set_weeks_raw(weeks);
+        self.set_units_raw(self.units().set(Unit::Week, weeks == 0));
+        self
+    }
+
+    #[inline]
+    pub(crate) fn days_unchecked(mut self, days: u32) -> Span {
+        self.set_days_raw(days);
+        self.set_units_raw(self.units().set(Unit::Day, days == 0));
+        self
+    }
+
+    #[inline]
+    pub(crate) fn hours_unchecked(mut self, hours: u32) -> Span {
+        self.set_hours_raw(hours);
+        self.set_units_raw(self.units().set(Unit::Hour, hours == 0));
+        self
+    }
+
+    #[inline]
+    pub(crate) fn minutes_unchecked(mut self, minutes: u64) -> Span {
+        self.set_minutes_raw(minutes);
+        self.set_units_raw(self.units().set(Unit::Minute, minutes == 0));
+        self
+    }
+
+    #[inline]
+    pub(crate) fn seconds_unchecked(mut self, seconds: u64) -> Span {
+        self.set_seconds_raw(seconds);
+        self.set_units_raw(self.units().set(Unit::Second, seconds == 0));
+        self
+    }
+
+    #[inline]
+    pub(crate) fn milliseconds_unchecked(mut self, milliseconds: u64) -> Span {
+        self.set_milliseconds_raw(milliseconds);
+        self.set_units_raw(
+            self.units().set(Unit::Millisecond, milliseconds == 0),
+        );
+        self
+    }
+
+    #[inline]
+    pub(crate) fn microseconds_unchecked(mut self, microseconds: u64) -> Span {
+        self.set_microseconds_raw(microseconds);
+        self.set_units_raw(
+            self.units().set(Unit::Microsecond, microseconds == 0),
+        );
+        self
+    }
+
+    #[inline]
+    pub(crate) fn nanoseconds_unchecked(mut self, nanoseconds: u64) -> Span {
+        self.set_nanoseconds_raw(nanoseconds);
+        self.set_units_raw(
+            self.units().set(Unit::Nanosecond, nanoseconds == 0),
+        );
+        self
+    }
+
+    #[inline]
+    pub(crate) fn sign_unchecked(mut self, sign: Sign) -> Span {
+        self.set_sign_raw(sign);
+        self
     }
 }
 
@@ -2766,10 +2911,10 @@ impl Span {
     pub(crate) fn to_hms_seconds(&self) -> i64 {
         // This can never overflow because the maximal values for hours,
         // minutes and seconds (even when combined) can fit into an `i64`.
-        let mut secs = self.seconds;
-        secs += self.minutes * c::SECS_PER_MIN;
-        secs += i64::from(self.hours) * c::SECS_PER_HOUR;
-        self.sign * secs
+        let mut secs = self.get_seconds_raw();
+        secs += self.get_minutes_raw() * c::SECS_PER_MIN;
+        secs += i64::from(self.get_hours_raw()) * c::SECS_PER_HOUR;
+        self.get_sign() * secs
     }
 
     /// Returns true if and only if this span has at least one non-zero
@@ -2788,21 +2933,21 @@ impl Span {
     /// days) set to zero.
     #[cfg_attr(feature = "perf-inline", inline(always))]
     pub(crate) fn only_calendar(mut self) -> Span {
-        self.hours = 0;
-        self.minutes = 0;
-        self.seconds = 0;
-        self.milliseconds = 0;
-        self.microseconds = 0;
-        self.nanoseconds = 0;
-        if !self.sign.is_zero()
-            && self.years == 0
-            && self.months == 0
-            && self.weeks == 0
-            && self.days == 0
+        self.set_hours_raw(0);
+        self.set_minutes_raw(0);
+        self.set_seconds_raw(0);
+        self.set_milliseconds_raw(0);
+        self.set_microseconds_raw(0);
+        self.set_nanoseconds_raw(0);
+        if !self.get_sign().is_zero()
+            && self.get_years_raw() == 0
+            && self.get_months_raw() == 0
+            && self.get_weeks_raw() == 0
+            && self.get_days_raw() == 0
         {
-            self.sign = Sign::Zero;
+            self.set_sign_raw(Sign::Zero);
         }
-        self.units = self.units.only_calendar();
+        self.set_units_raw(self.units().only_calendar());
         self
     }
 
@@ -2810,21 +2955,21 @@ impl Span {
     /// hours) set to zero.
     #[cfg_attr(feature = "perf-inline", inline(always))]
     pub(crate) fn only_time(mut self) -> Span {
-        self.years = 0;
-        self.months = 0;
-        self.weeks = 0;
-        self.days = 0;
-        if !self.sign.is_zero()
-            && self.hours == 0
-            && self.minutes == 0
-            && self.seconds == 0
-            && self.milliseconds == 0
-            && self.microseconds == 0
-            && self.nanoseconds == 0
+        self.set_years_raw(0);
+        self.set_months_raw(0);
+        self.set_weeks_raw(0);
+        self.set_days_raw(0);
+        if !self.get_sign().is_zero()
+            && self.get_hours_raw() == 0
+            && self.get_minutes_raw() == 0
+            && self.get_seconds_raw() == 0
+            && self.get_milliseconds_raw() == 0
+            && self.get_microseconds_raw() == 0
+            && self.get_nanoseconds_raw() == 0
         {
-            self.sign = Sign::Zero;
+            self.set_sign_raw(Sign::Zero);
         }
-        self.units = self.units.only_time();
+        self.set_units_raw(self.units().only_time());
         self
     }
 
@@ -2929,12 +3074,6 @@ impl Span {
         self.units().largest_unit().unwrap_or(Unit::Nanosecond)
     }
 
-    /// Returns the set of units on this `Span`.
-    #[inline]
-    pub(crate) fn units(&self) -> UnitSet {
-        self.units
-    }
-
     /// Returns a string containing the value of all non-zero fields.
     ///
     /// This is useful for debugging. Normally, this would be the "alternate"
@@ -2946,37 +3085,45 @@ impl Span {
         use core::fmt::Write;
 
         let mut buf = alloc::string::String::new();
-        write!(buf, "Span {{ sign: {:?}, units: {:?}", self.sign, self.units)
-            .unwrap();
-        if self.years != 0 {
-            write!(buf, ", years: {:?}", self.years).unwrap();
+        write!(
+            buf,
+            "Span {{ sign: {:?}, units: {:?}",
+            self.get_sign(),
+            self.units()
+        )
+        .unwrap();
+        if self.get_years_raw() != 0 {
+            write!(buf, ", years: {:?}", self.get_years_raw()).unwrap();
         }
-        if self.months != 0 {
-            write!(buf, ", months: {:?}", self.months).unwrap();
+        if self.get_months_raw() != 0 {
+            write!(buf, ", months: {:?}", self.get_months_raw()).unwrap();
         }
-        if self.weeks != 0 {
-            write!(buf, ", weeks: {:?}", self.weeks).unwrap();
+        if self.get_weeks_raw() != 0 {
+            write!(buf, ", weeks: {:?}", self.get_weeks_raw()).unwrap();
         }
-        if self.days != 0 {
-            write!(buf, ", days: {:?}", self.days).unwrap();
+        if self.get_days_raw() != 0 {
+            write!(buf, ", days: {:?}", self.get_days_raw()).unwrap();
         }
-        if self.hours != 0 {
-            write!(buf, ", hours: {:?}", self.hours).unwrap();
+        if self.get_hours_raw() != 0 {
+            write!(buf, ", hours: {:?}", self.get_hours_raw()).unwrap();
         }
-        if self.minutes != 0 {
-            write!(buf, ", minutes: {:?}", self.minutes).unwrap();
+        if self.get_minutes_raw() != 0 {
+            write!(buf, ", minutes: {:?}", self.get_minutes_raw()).unwrap();
         }
-        if self.seconds != 0 {
-            write!(buf, ", seconds: {:?}", self.seconds).unwrap();
+        if self.get_seconds_raw() != 0 {
+            write!(buf, ", seconds: {:?}", self.get_seconds_raw()).unwrap();
         }
-        if self.milliseconds != 0 {
-            write!(buf, ", milliseconds: {:?}", self.milliseconds).unwrap();
+        if self.get_milliseconds_raw() != 0 {
+            write!(buf, ", milliseconds: {:?}", self.get_milliseconds_raw())
+                .unwrap();
         }
-        if self.microseconds != 0 {
-            write!(buf, ", microseconds: {:?}", self.microseconds).unwrap();
+        if self.get_microseconds_raw() != 0 {
+            write!(buf, ", microseconds: {:?}", self.get_microseconds_raw())
+                .unwrap();
         }
-        if self.nanoseconds != 0 {
-            write!(buf, ", nanoseconds: {:?}", self.nanoseconds).unwrap();
+        if self.get_nanoseconds_raw() != 0 {
+            write!(buf, ", nanoseconds: {:?}", self.get_nanoseconds_raw())
+                .unwrap();
         }
         buf.push_str(" }}");
         buf
@@ -2991,29 +3138,29 @@ impl Span {
             if units.is_negative() {
                 return Sign::Negative;
             }
-            let mut new_is_zero = new.sign.is_zero() && units == 0;
+            let mut new_is_zero = new.get_sign().is_zero() && units == 0;
             // When `units == 0` and it was previously non-zero, then
-            // `new.sign` won't be `0` and thus `new_is_zero` will be false
+            // The new sign won't be `0` and thus `new_is_zero` will be false
             // when it should be true. So in this case, we need to re-check all
             // the units to set the sign correctly.
             if units == 0 {
-                new_is_zero = new.years == 0
-                    && new.months == 0
-                    && new.weeks == 0
-                    && new.days == 0
-                    && new.hours == 0
-                    && new.minutes == 0
-                    && new.seconds == 0
-                    && new.milliseconds == 0
-                    && new.microseconds == 0
-                    && new.nanoseconds == 0;
+                new_is_zero = new.get_years_raw() == 0
+                    && new.get_months_raw() == 0
+                    && new.get_weeks_raw() == 0
+                    && new.get_days_raw() == 0
+                    && new.get_hours_raw() == 0
+                    && new.get_minutes_raw() == 0
+                    && new.get_seconds_raw() == 0
+                    && new.get_milliseconds_raw() == 0
+                    && new.get_microseconds_raw() == 0
+                    && new.get_nanoseconds_raw() == 0;
             }
             match (span.is_zero(), new_is_zero) {
                 (_, true) => Sign::Zero,
                 (true, false) => Sign::from(units),
                 // If the old and new span are both non-zero, and we know our
                 // new units are not negative, then the sign remains unchanged.
-                (false, false) => new.sign,
+                (false, false) => new.get_sign(),
             }
         }
         imp(self, units.into(), new)
@@ -3557,17 +3704,17 @@ impl Eq for SpanFieldwise {}
 
 impl PartialEq for SpanFieldwise {
     fn eq(&self, rhs: &SpanFieldwise) -> bool {
-        self.0.sign == rhs.0.sign
-            && self.0.years == rhs.0.years
-            && self.0.months == rhs.0.months
-            && self.0.weeks == rhs.0.weeks
-            && self.0.days == rhs.0.days
-            && self.0.hours == rhs.0.hours
-            && self.0.minutes == rhs.0.minutes
-            && self.0.seconds == rhs.0.seconds
-            && self.0.milliseconds == rhs.0.milliseconds
-            && self.0.microseconds == rhs.0.microseconds
-            && self.0.nanoseconds == rhs.0.nanoseconds
+        self.0.get_sign() == rhs.0.get_sign()
+            && self.0.get_years_raw() == rhs.0.get_years_raw()
+            && self.0.get_months_raw() == rhs.0.get_months_raw()
+            && self.0.get_weeks_raw() == rhs.0.get_weeks_raw()
+            && self.0.get_days_raw() == rhs.0.get_days_raw()
+            && self.0.get_hours_raw() == rhs.0.get_hours_raw()
+            && self.0.get_minutes_raw() == rhs.0.get_minutes_raw()
+            && self.0.get_seconds_raw() == rhs.0.get_seconds_raw()
+            && self.0.get_milliseconds_raw() == rhs.0.get_milliseconds_raw()
+            && self.0.get_microseconds_raw() == rhs.0.get_microseconds_raw()
+            && self.0.get_nanoseconds_raw() == rhs.0.get_nanoseconds_raw()
     }
 }
 
@@ -3597,17 +3744,17 @@ impl<'a> PartialEq<SpanFieldwise> for &'a Span {
 
 impl core::hash::Hash for SpanFieldwise {
     fn hash<H: core::hash::Hasher>(&self, state: &mut H) {
-        self.0.sign.hash(state);
-        self.0.years.hash(state);
-        self.0.months.hash(state);
-        self.0.weeks.hash(state);
-        self.0.days.hash(state);
-        self.0.hours.hash(state);
-        self.0.minutes.hash(state);
-        self.0.seconds.hash(state);
-        self.0.milliseconds.hash(state);
-        self.0.microseconds.hash(state);
-        self.0.nanoseconds.hash(state);
+        self.0.get_sign().hash(state);
+        self.0.get_years_raw().hash(state);
+        self.0.get_months_raw().hash(state);
+        self.0.get_weeks_raw().hash(state);
+        self.0.get_days_raw().hash(state);
+        self.0.get_hours_raw().hash(state);
+        self.0.get_minutes_raw().hash(state);
+        self.0.get_seconds_raw().hash(state);
+        self.0.get_milliseconds_raw().hash(state);
+        self.0.get_microseconds_raw().hash(state);
+        self.0.get_nanoseconds_raw().hash(state);
     }
 }
 
