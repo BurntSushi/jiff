@@ -510,8 +510,33 @@ impl TimeZone {
     /// A transition near a year boundary can belong to a neighboring rule
     /// year. Compare actual UTC instants in that case.
     fn in_dst_utc(&self, dt: DateTime, info: &DstInfo<'_>) -> bool {
-        if info.all_year || !info.needs_neighbor_years() {
-            return info.in_dst(dt);
+        if info.all_year {
+            return true;
+        }
+        if !info.needs_neighbor_years() {
+            // Each rule can move by at most a week between years. An
+            // intervening month keeps the two transitions in the same order.
+            let months_apart =
+                info.start.date().month().abs_diff(info.end.date().month());
+            if months_apart > 1 || dt >= info.start.min(info.end) {
+                return info.in_dst(dt);
+            }
+            // Before the first transition, the previous year's last one
+            // determines the offset. The rules can change order from one
+            // year to the next, for example when only one counts leap days.
+            let mut year = dt.date().year() - 1;
+            if year < Date::MIN.year() {
+                // Only the order matters. The Gregorian calendar repeats
+                // every 400 years, so use an equivalent representable year.
+                year += 400;
+            }
+            // We already have DST info for this zone. The year only affects
+            // the transition dates, and dst_info_utc returns None only when
+            // the zone has no DST rule.
+            let previous = self
+                .dst_info_utc(year)
+                .expect("the same DST rule applies to the previous year");
+            return previous.end < previous.start;
         }
         self.dst_info_utc_neighbors(dt.date().year())
             .flat_map(|info| [(info.start, true), (info.end, false)])
@@ -3410,6 +3435,29 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    /// Regression test for <https://github.com/BurntSushi/jiff/issues/777>.
+    #[test]
+    fn offset_when_leap_year_reverses_transitions() {
+        let tz = posix_time_zone("STD-15DST-17,J61/0,60/21");
+        for (dt, hours) in [
+            (date(1999, 12, 31).at(23, 59, 59, 0), 15),
+            (date(2000, 1, 1).at(0, 0, 0, 0), 15),
+            (date(2000, 3, 1).at(4, 0, 0, 0), 15),
+            (date(2000, 3, 1).at(9, 0, 0, 0), 17),
+            (date(2000, 12, 31).at(23, 59, 59, 0), 17),
+            (date(2001, 1, 1).at(0, 0, 0, 0), 17),
+            (date(2001, 3, 2).at(4, 0, 0, 0), 15),
+            (date(-9999, 1, 3).at(0, 0, 0, 0), 17),
+        ] {
+            let ts = dt.to_timestamp(Offset::UTC).unwrap();
+            let offset = off(hours * 3600);
+            assert_eq!(tz.to_offset(ts), offset, "{dt:?}");
+            let info = tz.to_offset_info(ts);
+            assert_eq!(info.offset, offset, "{dt:?}");
+            assert_eq!(info.dst.is_dst(), hours == 17, "{dt:?}");
         }
     }
 
