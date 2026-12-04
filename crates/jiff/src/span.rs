@@ -705,16 +705,10 @@ pub(crate) use span_eq;
 /// ```
 #[derive(Clone, Copy, Default)]
 pub struct Span {
-    sign: Sign,
-    units: UnitSet,
-    years: u16,
-    months: u32,
-    weeks: u32,
-    days: u32,
-    hours: u32,
-    minutes: u64,
-    seconds: u64,
-    milliseconds: u64,
+    years_months_weeks: u64,
+    seconds_days: u64,
+    minutes_hours: u64,
+    milliseconds_units_sign: u64,
     microseconds: u64,
     nanoseconds: u64,
 }
@@ -2578,25 +2572,54 @@ impl Span {
 /// span's sign. Callers of the raw unit setters must pass in-range magnitudes
 /// and update the sign and unit set when needed.
 impl Span {
+    // Group fields so each fits entirely in one word. The first field in
+    // each word starts at the least significant bit.
+    const YEARS: PackedField = PackedField::new(0, b::SpanYears::MAX as u64);
+    const MONTHS: PackedField = Self::YEARS.after(b::SpanMonths::MAX as u64);
+    const WEEKS: PackedField = Self::MONTHS.after(b::SpanWeeks::MAX as u64);
+
+    const SECONDS: PackedField =
+        PackedField::new(0, b::SpanSeconds::MAX as u64);
+    const DAYS: PackedField = Self::SECONDS.after(b::SpanDays::MAX as u64);
+
+    const MINUTES: PackedField =
+        PackedField::new(0, b::SpanMinutes::MAX as u64);
+    const HOURS: PackedField = Self::MINUTES.after(b::SpanHours::MAX as u64);
+
+    const MILLISECONDS: PackedField =
+        PackedField::new(0, b::SpanMilliseconds::MAX as u64);
+    const UNITS: PackedField =
+        Self::MILLISECONDS.after((1 << (Unit::Year as u32 + 1)) - 1);
+    const SIGN: PackedField = Self::UNITS.after(2);
+
     #[inline]
     fn get_sign(&self) -> Sign {
-        self.sign
+        match Self::SIGN.get(self.milliseconds_units_sign) {
+            0 => Sign::Zero,
+            1 => Sign::Positive,
+            _ => Sign::Negative,
+        }
     }
 
     #[inline]
     fn set_sign_raw(&mut self, sign: Sign) {
-        self.sign = sign;
+        let bits = match sign {
+            Sign::Zero => 0,
+            Sign::Positive => 1,
+            Sign::Negative => 2,
+        };
+        Self::SIGN.set(&mut self.milliseconds_units_sign, bits);
     }
 
     /// Returns the set of units on this `Span`.
     #[inline]
     pub(crate) fn units(&self) -> UnitSet {
-        self.units
+        UnitSet(Self::UNITS.get(self.milliseconds_units_sign) as u16)
     }
 
     #[inline]
     fn set_units_raw(&mut self, units: UnitSet) {
-        self.units = units;
+        Self::UNITS.set(&mut self.milliseconds_units_sign, u64::from(units.0));
     }
 
     #[inline]
@@ -2606,12 +2629,12 @@ impl Span {
 
     #[inline]
     pub(crate) fn get_years_unsigned(&self) -> u16 {
-        self.years
+        Self::YEARS.get(self.years_months_weeks) as u16
     }
 
     #[inline]
     fn set_years_raw(&mut self, years: u16) {
-        self.years = years;
+        Self::YEARS.set(&mut self.years_months_weeks, u64::from(years));
     }
 
     #[inline]
@@ -2621,12 +2644,12 @@ impl Span {
 
     #[inline]
     pub(crate) fn get_months_unsigned(&self) -> u32 {
-        self.months
+        Self::MONTHS.get(self.years_months_weeks) as u32
     }
 
     #[inline]
     fn set_months_raw(&mut self, months: u32) {
-        self.months = months;
+        Self::MONTHS.set(&mut self.years_months_weeks, u64::from(months));
     }
 
     #[inline]
@@ -2636,12 +2659,12 @@ impl Span {
 
     #[inline]
     pub(crate) fn get_weeks_unsigned(&self) -> u32 {
-        self.weeks
+        Self::WEEKS.get(self.years_months_weeks) as u32
     }
 
     #[inline]
     fn set_weeks_raw(&mut self, weeks: u32) {
-        self.weeks = weeks;
+        Self::WEEKS.set(&mut self.years_months_weeks, u64::from(weeks));
     }
 
     #[inline]
@@ -2651,12 +2674,12 @@ impl Span {
 
     #[inline]
     pub(crate) fn get_days_unsigned(&self) -> u32 {
-        self.days
+        Self::DAYS.get(self.seconds_days) as u32
     }
 
     #[inline]
     fn set_days_raw(&mut self, days: u32) {
-        self.days = days;
+        Self::DAYS.set(&mut self.seconds_days, u64::from(days));
     }
 
     #[inline]
@@ -2666,12 +2689,12 @@ impl Span {
 
     #[inline]
     pub(crate) fn get_hours_unsigned(&self) -> u32 {
-        self.hours
+        Self::HOURS.get(self.minutes_hours) as u32
     }
 
     #[inline]
     fn set_hours_raw(&mut self, hours: u32) {
-        self.hours = hours;
+        Self::HOURS.set(&mut self.minutes_hours, u64::from(hours));
     }
 
     #[inline]
@@ -2681,12 +2704,12 @@ impl Span {
 
     #[inline]
     pub(crate) fn get_minutes_unsigned(&self) -> u64 {
-        self.minutes
+        Self::MINUTES.get(self.minutes_hours)
     }
 
     #[inline]
     fn set_minutes_raw(&mut self, minutes: u64) {
-        self.minutes = minutes;
+        Self::MINUTES.set(&mut self.minutes_hours, minutes);
     }
 
     #[inline]
@@ -2696,12 +2719,12 @@ impl Span {
 
     #[inline]
     pub(crate) fn get_seconds_unsigned(&self) -> u64 {
-        self.seconds
+        Self::SECONDS.get(self.seconds_days)
     }
 
     #[inline]
     fn set_seconds_raw(&mut self, seconds: u64) {
-        self.seconds = seconds;
+        Self::SECONDS.set(&mut self.seconds_days, seconds);
     }
 
     #[inline]
@@ -2711,12 +2734,13 @@ impl Span {
 
     #[inline]
     pub(crate) fn get_milliseconds_unsigned(&self) -> u64 {
-        self.milliseconds
+        Self::MILLISECONDS.get(self.milliseconds_units_sign)
     }
 
     #[inline]
     fn set_milliseconds_raw(&mut self, milliseconds: u64) {
-        self.milliseconds = milliseconds;
+        Self::MILLISECONDS
+            .set(&mut self.milliseconds_units_sign, milliseconds);
     }
 
     #[inline]
@@ -2747,6 +2771,36 @@ impl Span {
     #[inline]
     fn set_nanoseconds_raw(&mut self, nanoseconds: u64) {
         self.nanoseconds = nanoseconds;
+    }
+}
+
+/// The location of one field within a packed word.
+#[derive(Clone, Copy)]
+struct PackedField {
+    shift: u32,
+    mask: u64,
+}
+
+impl PackedField {
+    const fn new(shift: u32, max: u64) -> PackedField {
+        let width = u64::BITS - max.leading_zeros();
+        assert!(width > 0 && shift + width <= u64::BITS);
+        PackedField { shift, mask: u64::MAX >> (u64::BITS - width) }
+    }
+
+    const fn after(self, max: u64) -> PackedField {
+        PackedField::new(self.shift + self.mask.count_ones(), max)
+    }
+
+    #[inline]
+    fn get(self, word: u64) -> u64 {
+        (word >> self.shift) & self.mask
+    }
+
+    #[inline]
+    fn set(self, word: &mut u64, value: u64) {
+        debug_assert!(value <= self.mask);
+        *word = (*word & !(self.mask << self.shift)) | (value << self.shift);
     }
 }
 
@@ -3133,6 +3187,7 @@ impl Span {
     /// new units, this determines the what the sign of `new` should be.
     #[inline]
     fn resign(&self, units: impl Into<i64>, new: &Span) -> Sign {
+        #[inline]
         fn imp(span: &Span, units: i64, new: &Span) -> Sign {
             // Negative units anywhere always makes the entire span negative.
             if units.is_negative() {
@@ -5958,7 +6013,7 @@ impl From<Date> for SpanRelativeTo<'static> {
 
 /// A bit set that keeps track of all non-zero units on a `Span`.
 ///
-/// Because of alignment, adding this to a `Span` does not make it any bigger.
+/// Within a `Span`, these bits share a word with milliseconds and the sign.
 ///
 /// The benefit of this bit set is to make it extremely cheap to enable fast
 /// paths in various places. For example, doing arithmetic on a `Date` with an
@@ -7735,17 +7790,50 @@ mod tests {
 
     #[test]
     fn span_size() {
-        #[cfg(target_pointer_width = "64")]
-        {
-            #[cfg(debug_assertions)]
-            {
-                assert_eq!(core::mem::align_of::<Span>(), 8);
-                assert_eq!(core::mem::size_of::<Span>(), 64);
+        assert_eq!(
+            core::mem::align_of::<Span>(),
+            core::mem::align_of::<u64>()
+        );
+        assert_eq!(core::mem::size_of::<Span>(), 48);
+    }
+
+    #[test]
+    fn span_packed_unit_bounds() {
+        let bounds = [
+            (Unit::Year, i64::from(b::SpanYears::MAX)),
+            (Unit::Month, i64::from(b::SpanMonths::MAX)),
+            (Unit::Week, i64::from(b::SpanWeeks::MAX)),
+            (Unit::Day, i64::from(b::SpanDays::MAX)),
+            (Unit::Hour, i64::from(b::SpanHours::MAX)),
+            (Unit::Minute, b::SpanMinutes::MAX),
+            (Unit::Second, b::SpanSeconds::MAX),
+            (Unit::Millisecond, b::SpanMilliseconds::MAX),
+            (Unit::Microsecond, b::SpanMicroseconds::MAX),
+            (Unit::Nanosecond, b::SpanNanoseconds::MAX),
+        ];
+        let mut span = Span::new();
+        for (unit, max) in bounds {
+            span = span.try_unit(unit, max).unwrap();
+        }
+        for (sign, full) in [(1, span), (-1, -span)] {
+            for (unit, max) in bounds {
+                assert_eq!(full.get_unit(unit), sign * max, "{unit:?}");
+                assert!(full.units().contains(unit), "{unit:?}");
             }
-            #[cfg(not(debug_assertions))]
-            {
-                assert_eq!(core::mem::align_of::<Span>(), 8);
-                assert_eq!(core::mem::size_of::<Span>(), 64);
+            for (removed, max) in bounds {
+                let trimmed = full.try_unit(removed, 0).unwrap();
+                assert_eq!(i64::from(trimmed.signum()), sign);
+                for (unit, max) in bounds {
+                    let present = unit != removed;
+                    let expected = if present { sign * max } else { 0 };
+                    assert_eq!(
+                        trimmed.get_unit(unit),
+                        expected,
+                        "{unit:?} after clearing {removed:?}",
+                    );
+                    assert_eq!(trimmed.units().contains(unit), present);
+                }
+                span_eq!(trimmed.try_unit(removed, sign * max).unwrap(), full);
             }
         }
     }
