@@ -208,16 +208,16 @@ impl DurationUnits {
 
         let mut span = Span::new();
 
-        let years = self.values[Unit::Year.as_usize()] as i16;
-        let months = self.values[Unit::Month.as_usize()] as i32;
-        let weeks = self.values[Unit::Week.as_usize()] as i32;
-        let days = self.values[Unit::Day.as_usize()] as i32;
-        let hours = self.values[Unit::Hour.as_usize()] as i32;
-        let mins = self.values[Unit::Minute.as_usize()] as i64;
-        let secs = self.values[Unit::Second.as_usize()] as i64;
-        let millis = self.values[Unit::Millisecond.as_usize()] as i64;
-        let micros = self.values[Unit::Microsecond.as_usize()] as i64;
-        let nanos = self.values[Unit::Nanosecond.as_usize()] as i64;
+        let years = self.values[Unit::Year.as_usize()] as u16;
+        let months = self.values[Unit::Month.as_usize()] as u32;
+        let weeks = self.values[Unit::Week.as_usize()] as u32;
+        let days = self.values[Unit::Day.as_usize()] as u32;
+        let hours = self.values[Unit::Hour.as_usize()] as u32;
+        let mins = self.values[Unit::Minute.as_usize()];
+        let secs = self.values[Unit::Second.as_usize()];
+        let millis = self.values[Unit::Millisecond.as_usize()];
+        let micros = self.values[Unit::Microsecond.as_usize()];
+        let nanos = self.values[Unit::Nanosecond.as_usize()];
 
         span = span.years_unchecked(years);
         span = span.months_unchecked(months);
