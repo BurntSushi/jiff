@@ -9,13 +9,29 @@ use crate::{
 ///
 /// This time's representation uses nanosecond precision. The full range of
 /// clock values are `00:00:00.000000000` to `23:59:59.999999999` inclusive.
-#[derive(Clone, Copy, Eq, Hash, PartialEq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Eq, Hash, PartialEq)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
+// The field layout is ordered so that its 8 bytes match the in-memory
+// representation of `Time::ord_key`'s `u64` on both little-endian and
+// big-endian targets. Storing `hour` as `i16` fills the 1 byte of trailing
+// padding so there are no uninitialized bytes, keeping `size_of == 8` and
+// `align_of == 4` while allowing LLVM to coalesce loads into a single
+// 64-bit load.
+#[repr(C)]
 pub struct Time {
-    hour: i8,
+    #[cfg(target_endian = "big")]
+    hour: i16,
+    #[cfg(target_endian = "big")]
     minute: i8,
+    #[cfg(target_endian = "big")]
     second: i8,
     subsec_nanosecond: i32,
+    #[cfg(target_endian = "little")]
+    second: i8,
+    #[cfg(target_endian = "little")]
+    minute: i8,
+    #[cfg(target_endian = "little")]
+    hour: i16,
 }
 
 impl Time {
@@ -51,7 +67,7 @@ impl Time {
         let second = rtry!(b::Second::checkc(second as i64));
         let subsec_nanosecond =
             rtry!(b::SubsecNanosecond::checkc(subsec_nanosecond as i64));
-        Ok(Time { hour, minute, second, subsec_nanosecond })
+        Ok(Time { hour: hour as i16, minute, second, subsec_nanosecond })
     }
 
     /// Returns the hour component of this civil time.
@@ -60,7 +76,7 @@ impl Time {
     /// [`Hour`](crate::bounds::Hour).
     #[inline]
     pub const fn hour(self) -> i8 {
-        self.hour
+        self.hour as i8
     }
 
     /// Returns the minute component of this civil time.
@@ -206,6 +222,36 @@ impl Time {
     #[inline]
     pub const fn on(self, year: i16, month: i8, day: i8) -> DateTime {
         DateTime::from_parts(civil::date(year, month, day), self)
+    }
+
+    /// Returns a key whose unsigned ordering is equivalent to lexicographic
+    /// ordering on `(hour, minute, second, subsec_nanosecond)`.
+    ///
+    /// All components are non-negative, so zero-extending through unsigned
+    /// types preserves order and avoids sign-extension. Combined with the
+    /// padding-free, endian-ordered `#[repr(C)]` layout, this allows LLVM to
+    /// lower `ord_key` to a single 64-bit load and comparisons to a single
+    /// branchless integer comparison.
+    #[inline(always)]
+    const fn ord_key(self) -> u64 {
+        ((self.hour as u16 as u64) << 48)
+            | ((self.minute as u8 as u64) << 40)
+            | ((self.second as u8 as u64) << 32)
+            | (self.subsec_nanosecond as u32 as u64)
+    }
+}
+
+impl Ord for Time {
+    #[inline]
+    fn cmp(&self, other: &Time) -> core::cmp::Ordering {
+        self.ord_key().cmp(&other.ord_key())
+    }
+}
+
+impl PartialOrd for Time {
+    #[inline]
+    fn partial_cmp(&self, other: &Time) -> Option<core::cmp::Ordering> {
+        Some(self.cmp(other))
     }
 }
 
@@ -377,7 +423,7 @@ impl TimeSecond {
         let tmin: u32 = (secs / 60) as u32;
 
         Time {
-            hour: hour as i8,
+            hour: hour as i16,
             minute: ((tmin + 4 * hour) % 64) as i8,
             second: ((secs + 4 * tmin) % 64) as i8,
             subsec_nanosecond: 0,
@@ -665,7 +711,35 @@ mod tests {
         assert!(ts.overflowing_add(i64::MAX).is_err());
     }
 
+    #[test]
+    fn size_and_align() {
+        assert_eq!(core::mem::size_of::<Time>(), 8);
+        assert_eq!(core::mem::align_of::<Time>(), 4);
+    }
+
+    #[test]
+    fn ord_boundaries() {
+        assert!(Time::MIN < timesub(0, 0, 0, 1));
+        assert!(timesub(0, 0, 0, 999_999_999) < timesub(0, 0, 1, 0));
+        assert!(timesub(0, 0, 59, 999_999_999) < timesub(0, 1, 0, 0));
+        assert!(timesub(0, 59, 59, 999_999_999) < timesub(1, 0, 0, 0));
+        assert!(timesub(23, 59, 59, 999_999_998) < Time::MAX);
+        assert_eq!(Time::MIN.cmp(&Time::MIN), core::cmp::Ordering::Equal);
+        assert_eq!(Time::MAX.cmp(&Time::MAX), core::cmp::Ordering::Equal);
+    }
+
     quickcheck::quickcheck! {
+        fn prop_ord_matches_lexicographic(t1: Time, t2: Time) -> bool {
+            let a = (t1.hour(), t1.minute(), t1.second(), t1.subsec_nanosecond());
+            let b = (t2.hour(), t2.minute(), t2.second(), t2.subsec_nanosecond());
+            t1.cmp(&t2) == a.cmp(&b)
+                && t1.partial_cmp(&t2) == a.partial_cmp(&b)
+                && (t1 < t2) == (a < b)
+                && (t1 <= t2) == (a <= b)
+                && (t1 > t2) == (a > b)
+                && (t1 >= t2) == (a >= b)
+        }
+
         fn prop_time_to_second_roundtrip(t: Time) -> bool {
             let t = Time::new(t.hour(), t.minute(), t.second(), 0).unwrap();
             t == t.to_second().to_time()
