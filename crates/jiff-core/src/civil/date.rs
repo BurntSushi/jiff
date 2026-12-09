@@ -13,12 +13,22 @@ use crate::{
 /// ISO 8601 proleptic calendar and not the Gregorian calendar. Notably, the
 /// Gregorian calendar does not have a year `0`. Therefore, a `Date` with a
 /// year `0` is equivalent to the Gregorian `1 BCE` year.
-#[derive(Clone, Copy, Eq, Hash, PartialEq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Eq, Hash, PartialEq)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
+// The field layout is ordered so that its 4 bytes match the in-memory
+// representation of `Date::ord_key`'s `i32` on both little-endian and
+// big-endian targets, while preserving `align_of::<Date>() == 2`.
+#[repr(C)]
 pub struct Date {
+    #[cfg(target_endian = "big")]
     year: i16,
+    #[cfg(target_endian = "big")]
     month: i8,
     day: i8,
+    #[cfg(target_endian = "little")]
+    month: i8,
+    #[cfg(target_endian = "little")]
+    year: i16,
 }
 
 impl Date {
@@ -587,6 +597,38 @@ impl Date {
             self,
             civil::time(hour, minute, second, subsec_nanosecond),
         )
+    }
+
+    /// Returns a key whose signed ordering is equivalent to lexicographic
+    /// ordering on `(year, month, day)`.
+    ///
+    /// Casting each component through its unsigned counterpart (`u16`/`u8` to
+    /// `u32`) zero-extends instead of sign-extending, which preserves order
+    /// since `month` (`1..=12`) and `day` (`1..=31`) are always positive and
+    /// `year` sits in the high 16 bits of the resulting `i32`. Combined with
+    /// the endian-ordered `#[repr(C)]` layout, this allows LLVM to coalesce
+    /// `ord_key` into a single 32-bit load and lower comparisons (including
+    /// inside `slice::sort_unstable`) to a single branchless integer
+    /// comparison.
+    #[inline(always)]
+    const fn ord_key(self) -> i32 {
+        (((self.year as u16 as u32) << 16)
+            | ((self.month as u8 as u32) << 8)
+            | (self.day as u8 as u32)) as i32
+    }
+}
+
+impl Ord for Date {
+    #[inline]
+    fn cmp(&self, other: &Date) -> core::cmp::Ordering {
+        self.ord_key().cmp(&other.ord_key())
+    }
+}
+
+impl PartialOrd for Date {
+    #[inline]
+    fn partial_cmp(&self, other: &Date) -> Option<core::cmp::Ordering> {
+        Some(self.cmp(other))
     }
 }
 
@@ -2029,7 +2071,38 @@ mod tests {
         );
     }
 
+    #[test]
+    fn size_and_align() {
+        assert_eq!(core::mem::size_of::<Date>(), 4);
+        assert_eq!(core::mem::align_of::<Date>(), 2);
+    }
+
+    #[test]
+    fn ord_boundaries() {
+        assert!(Date::MIN < date(-9999, 1, 2));
+        assert!(Date::MIN < date(-9998, 1, 1));
+        assert!(date(-1, 1, 1) < date(-1, 12, 31));
+        assert!(date(-1, 12, 31) < date(0, 1, 1));
+        assert!(date(0, 12, 31) < date(1, 1, 1));
+        assert!(date(2024, 1, 31) < date(2024, 2, 1));
+        assert!(date(2024, 12, 31) < date(2025, 1, 1));
+        assert!(date(9999, 12, 30) < Date::MAX);
+        assert_eq!(Date::MIN.cmp(&Date::MIN), core::cmp::Ordering::Equal);
+        assert_eq!(Date::MAX.cmp(&Date::MAX), core::cmp::Ordering::Equal);
+    }
+
     quickcheck::quickcheck! {
+        fn prop_ord_matches_lexicographic(d1: Date, d2: Date) -> bool {
+            let t1 = (d1.year(), d1.month(), d1.day());
+            let t2 = (d2.year(), d2.month(), d2.day());
+            d1.cmp(&d2) == t1.cmp(&t2)
+                && d1.partial_cmp(&d2) == t1.partial_cmp(&t2)
+                && (d1 < d2) == (t1 < t2)
+                && (d1 <= d2) == (t1 <= t2)
+                && (d1 > d2) == (t1 > t2)
+                && (d1 >= d2) == (t1 >= t2)
+        }
+
         fn prop_tomorrow_yesterday_is_identity(d: Date) -> quickcheck::TestResult {
             let Ok(yesterday) = d.yesterday() else {
                 return quickcheck::TestResult::discard()
