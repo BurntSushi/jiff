@@ -1,6 +1,7 @@
 use std::hint::black_box as bb;
 
 use criterion::Criterion;
+use rand::{rngs::Xoshiro256PlusPlus, RngExt, SeedableRng};
 
 use jiff::{civil, ToSpan};
 
@@ -17,6 +18,8 @@ pub(super) fn define(c: &mut Criterion) {
     nth_weekday(c);
     tomorrow(c);
     yesterday(c);
+    sort(c);
+    binary_search(c);
 }
 
 /// Measures the time to add a number of days to a civil date.
@@ -613,6 +616,122 @@ fn yesterday(c: &mut Criterion) {
         benchmark(c, format!("{NAME}/diff-year/time"), |b| {
             b.iter(|| {
                 assert_eq!(bb(date).previous_day().unwrap(), expected);
+            })
+        });
+    }
+}
+
+/// Generates a deterministic sequence of pseudo-random civil dates spanning
+/// 4 years (2020..=2023), producing frequent ties on year and month to
+/// exercise all components during comparisons.
+fn sample_dates(count: usize) -> Vec<civil::Date> {
+    const SEED: u64 = 0x517c_c1b7_2722_0a95;
+    let base = civil::date(2020, 1, 1);
+    let mut rng = Xoshiro256PlusPlus::seed_from_u64(SEED);
+    (0..count)
+        .map(|_| {
+            let days = rng.random_range(0..1461);
+            base + days.days()
+        })
+        .collect()
+}
+
+/// Measures the timing for sorting a slice of civil dates.
+///
+/// Sorting heavily exercises `PartialOrd::lt` with unpredictable branch
+/// outcomes across year, month and day components.
+fn sort(c: &mut Criterion) {
+    const NAME: &str = "date/sort";
+    const COUNT: usize = 1024;
+
+    let dates = sample_dates(COUNT);
+    {
+        let mut buf = dates.clone();
+        benchmark(c, format!("{NAME}/jiff"), |b| {
+            b.iter(|| {
+                buf.copy_from_slice(bb(&dates));
+                buf.sort_unstable();
+                bb(&buf);
+            })
+        });
+    }
+    {
+        let dates: Vec<chrono::NaiveDate> =
+            dates.iter().copied().map(ConvertFrom::convert_from).collect();
+        let mut buf = dates.clone();
+        benchmark(c, format!("{NAME}/chrono"), |b| {
+            b.iter(|| {
+                buf.copy_from_slice(bb(&dates));
+                buf.sort_unstable();
+                bb(&buf);
+            })
+        });
+    }
+    {
+        let dates: Vec<time::Date> =
+            dates.iter().copied().map(ConvertFrom::convert_from).collect();
+        let mut buf = dates.clone();
+        benchmark(c, format!("{NAME}/time"), |b| {
+            b.iter(|| {
+                buf.copy_from_slice(bb(&dates));
+                buf.sort_unstable();
+                bb(&buf);
+            })
+        });
+    }
+}
+
+/// Measures the timing for binary searching a sorted slice of civil dates.
+///
+/// Binary search heavily exercises `Ord::cmp` with unpredictable branch
+/// outcomes.
+fn binary_search(c: &mut Criterion) {
+    const NAME: &str = "date/binary_search";
+    const COUNT: usize = 1024;
+
+    let needles = sample_dates(COUNT);
+    let mut haystack = needles.clone();
+    haystack.sort_unstable();
+    let needles = &needles[..64];
+
+    {
+        benchmark(c, format!("{NAME}/jiff"), |b| {
+            b.iter(|| {
+                let mut found = 0usize;
+                for needle in bb(needles) {
+                    found += bb(&haystack).binary_search(needle).unwrap();
+                }
+                bb(found)
+            })
+        });
+    }
+    {
+        let haystack: Vec<chrono::NaiveDate> =
+            haystack.iter().copied().map(ConvertFrom::convert_from).collect();
+        let needles: Vec<chrono::NaiveDate> =
+            needles.iter().copied().map(ConvertFrom::convert_from).collect();
+        benchmark(c, format!("{NAME}/chrono"), |b| {
+            b.iter(|| {
+                let mut found = 0usize;
+                for needle in bb(&needles) {
+                    found += bb(&haystack).binary_search(needle).unwrap();
+                }
+                bb(found)
+            })
+        });
+    }
+    {
+        let haystack: Vec<time::Date> =
+            haystack.iter().copied().map(ConvertFrom::convert_from).collect();
+        let needles: Vec<time::Date> =
+            needles.iter().copied().map(ConvertFrom::convert_from).collect();
+        benchmark(c, format!("{NAME}/time"), |b| {
+            b.iter(|| {
+                let mut found = 0usize;
+                for needle in bb(&needles) {
+                    found += bb(&haystack).binary_search(needle).unwrap();
+                }
+                bb(found)
             })
         });
     }
