@@ -1,5 +1,40 @@
 # CHANGELOG
 
+1.1.1 (2026-12-08)
+==================
+Bug fixes:
+
+* [#771](https://github.com/BurntSushi/jiff/issues/771):
+Make the WASM emscripten time zone fetch re-entrant.
+* [#767](https://github.com/BurntSushi/jiff/issues/767):
+A logger that calls `ZonedDateTime::now()` could deadlock or overflow the stack.
+* [#773](https://github.com/BurntSushi/jiff/issues/773):
+`RoundMode::HalfEven` rounds ties like `HalfTrunc` when the smallest unit is a calendar unit.
+* [#735](https://github.com/BurntSushi/jiff/issues/735):
+Civil `Date::since` and `DateTime::since` could round in the wrong direction.
+* [c3fc120](https://github.com/BurntSushi/jiff/commit/c3fc120b814c225e5e6913e741b901a3c5ef460a):
+Civil since rounding at date limits and leap days.
+* [#780](https://github.com/BurntSushi/jiff/issues/780):
+Preserve the largest unit when rounding civil datetime differences.
+* [7bed8a8](https://github.com/BurntSushi/jiff/commit/7bed8a85e590f829ca38cd234cb11ba0f8c035a0):
+Use the enclosing month window when totaling spans.
+* [fc49f91](https://github.com/BurntSushi/jiff/commit/fc49f915cc6b817ec67b84549088b00c4e99dab0):
+Match Temporal instant parsing and rounding.
+* [90f348e](https://github.com/BurntSushi/jiff/commit/90f348e1d2715c6b86b36e4d9cdd1e77911d62fc):
+Use actual day boundaries in zoned conversions and rounding.
+* [39a4848](https://github.com/BurntSushi/jiff/commit/39a48483054ba0d52c4ccce6dd680da81f096bc4):
+Balance zoned differences across a gap at a month boundary.
+* [#778](https://github.com/BurntSushi/jiff/issues/778):
+Resolve POSIX wall-clock offsets using UTC rules.
+* [#777](https://github.com/BurntSushi/jiff/issues/777):
+Carry POSIX DST state across rule years.
+
+Performance:
+
+* [ba4d123](https://github.com/BurntSushi/jiff/commit/ba4d123f0c83f2ed964a72e04756539ac8549c1c):
+Bitpack Span fields to reduce size to 48 bytes.
+
+
 1.1.0 (2026-12-01)
 ==================
 Enhancements:
