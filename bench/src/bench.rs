@@ -5,6 +5,7 @@ mod date;
 mod datetime;
 mod parse;
 mod print;
+mod time;
 mod timestamp;
 mod tz;
 mod zoned;
@@ -29,6 +30,7 @@ fn main() {
     datetime::define(&mut c);
     parse::define(&mut c);
     print::define(&mut c);
+    time::define(&mut c);
     timestamp::define(&mut c);
     tz::define(&mut c);
     zoned::define(&mut c);
