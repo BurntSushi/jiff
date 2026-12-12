@@ -224,7 +224,7 @@ enum Kind {
 }
 
 impl TimeZoneDatabase {
-    /// Returns a database for which all time zone lookups fail.
+    /// Returns a database for which all named time zone lookups fail.
     ///
     /// # Example
     ///
@@ -501,6 +501,44 @@ impl TimeZoneDatabase {
         Err(Error::from(E::failed_time_zone(name)))
     }
 
+    pub(super) fn try_system_impl(
+        &self,
+        _tz_env: Option<Option<&[u8]>>,
+    ) -> Result<TimeZone, Error> {
+        #[cfg(not(feature = "tz-system"))]
+        {
+            use crate::error::{CrateFeatureError, tz::timezone};
+
+            Err(Error::from(CrateFeatureError::TzSystem)
+                .context(timezone::Error::FailedSystem))
+        }
+        #[cfg(feature = "tz-system")]
+        {
+            // Use the cache only when reading the process's `TZ`. Detect the
+            // zone afresh when the caller supplies a value or asks us to
+            // treat `TZ` as unset.
+            if _tz_env.is_none() {
+                self.inner.system_cache().get(self)
+            } else {
+                super::system::get(self, _tz_env)
+            }
+        }
+    }
+
+    /// Clears the cached system time zone for this database.
+    ///
+    /// The next system time zone lookup detects the zone again. This is
+    /// useful after a change to `TZ` or to the system's time zone settings.
+    /// To also clear cached named time zones, use [`TimeZoneDatabase::reset`].
+    ///
+    /// This has no effect when the `tz-system` crate feature is disabled.
+    pub fn reset_system_time_zone_cache(&self) {
+        #[cfg(feature = "tz-system")]
+        {
+            self.inner.reset_system_time_zone_cache();
+        }
+    }
+
     /// Returns a list of all available time zone identifiers from this
     /// database.
     ///
@@ -529,7 +567,8 @@ impl TimeZoneDatabase {
         }
     }
 
-    /// Resets the internal cache of this database.
+    /// Resets the caches for named time zones and the detected system time
+    /// zone on this database.
     ///
     /// Subsequent interactions with this database will need to re-read time
     /// zone data from disk.
@@ -546,6 +585,7 @@ impl TimeZoneDatabase {
             Kind::ZoneInfo(ref db) => db.reset(),
             Kind::Concatenated(ref db) => db.reset(),
         }
+        self.reset_system_time_zone_cache();
     }
 
     /// Returns true if it is known that this time zone database is empty.

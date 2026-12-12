@@ -68,119 +68,66 @@ mod sys {
 /// The duration of time that a cached time zone should be considered valid.
 static TTL: Duration = Duration::new(5 * 60, 0);
 
-/// A cached time zone.
+/// A cache of the most recently detected system time zone for a
+/// `TimeZoneDatabase`.
 ///
-/// When there's a cached time zone that hasn't expired, then we return what's
-/// in the cache. This is because determining the time zone can be mildly
-/// expensive. For example, doing syscalls and potentially parsing TZif data.
+/// When a cached time zone hasn't expired, we return it. Detecting the system
+/// zone can involve system calls and parsing TZif data.
 ///
-/// We could use a `thread_local!` for this instead which may perhaps be
-/// faster.
+/// The cache is simple because in most cases the platform code only needs to
+/// find a time zone name, and `TimeZoneDatabase` already caches named time
+/// zones. When the system zone has no name, detecting it again can mean
+/// reparsing a POSIX rule or rereading a TZif file.
 ///
-/// Note that our cache here is somewhat simplistic because we lean on the
-/// fact that: 1) in the vast majority of cases, our platform specific code is
-/// limited to finding a time zone name, and 2) looking up a time zone name in
-/// `TimeZoneDatabase` has its own cache. The main cases this doesn't really
-/// cover are when we can't find a time zone name. In which case, we might be
-/// re-parsing POSIX TZ strings or TZif data unnecessarily. But it's not clear
-/// this matters much. It might matter more if we shrink our TTL though.
-static CACHE: RwLock<Cache> = RwLock::new(Cache::empty());
+/// After the TTL elapses, the next call to `get` detects the zone again. Use
+/// `reset` if the system time zone may have changed and you want to refresh
+/// it sooner.
+pub(super) struct Cache(RwLock<Option<Cached>>);
 
-/// A simple global mutable cache of the most recently created system
-/// `TimeZone`.
-///
-/// This gets clearer periodically where subsequent calls to `get` must
-/// re-create the time zone. This is likely wasted work in the vast majority
-/// of cases, but the TTL should ensure it doesn't happen too often.
-///
-/// Of course, in those cases where you want it to happen faster, we provide
-/// a way to reset this cache and force a re-creation of the time zone.
-struct Cache {
-    tz: Option<TimeZone>,
+struct Cached {
+    tz: TimeZone,
     expiration: Expiration,
 }
 
 impl Cache {
-    /// Create an empty cache. The default state.
-    const fn empty() -> Cache {
-        Cache { tz: None, expiration: Expiration::expired() }
+    pub(super) const fn new() -> Cache {
+        Cache(RwLock::new(None))
     }
 
-    /// Retrieve the cached system time zone if it exists and isn't expired.
-    fn get(&self) -> Option<TimeZone> {
-        if let Some(ref tz) = self.tz {
-            if !self.expiration.is_expired() {
-                return Some(tz.clone());
+    /// Retrieve the system time zone, using the process's `TZ` setting.
+    pub(super) fn get(
+        &self,
+        db: &TimeZoneDatabase,
+    ) -> Result<TimeZone, Error> {
+        log_scope!();
+        if let Some(cached) = self.0.read().unwrap().as_ref() {
+            if !cached.expiration.is_expired() {
+                return Ok(cached.tz.clone());
             }
         }
-        None
+        // Detect the zone outside the lock. Concurrent calls may both do the
+        // work, but usually see the same system settings.
+        let tz = get(db, None)?;
+        let cached =
+            Cached { tz: tz.clone(), expiration: Expiration::after(TTL) };
+        *self.0.write().unwrap() = Some(cached);
+        Ok(tz)
     }
 
-    /// Set the given time zone in the cache.
-    fn set(&mut self, tz: TimeZone) {
-        self.tz = Some(tz);
-        self.expiration = Expiration::after(TTL);
-    }
-
-    /// Resets the cache back to its initial state.
-    fn reset(&mut self) {
-        *self = Cache::empty();
+    pub(super) fn reset(&self) {
+        *self.0.write().unwrap() = None;
     }
 }
 
-/// Clears the system time zone cache.
+/// Detect the system time zone without using a cache.
 ///
-/// The next request for the system time zone will be forced to re-fetch it.
-pub(crate) fn reset() {
-    let mut cache = CACHE.write().unwrap();
-    cache.reset();
-}
-
-/// Retrieve the "system" time zone.
-///
-/// If there is a cached time zone that isn't stale, then that is returned
-/// instead.
-///
-/// If there is no cached time zone, then this tries to determine the system
-/// time zone in a platform specific manner. This may involve reading files
-/// or making system calls. If that fails then an error is returned.
-///
-/// Note that the `TimeZone` returned may not have an IANA name! In some cases,
-/// it is just impractical to determine the time zone name. For example, when
-/// `/etc/localtime` is a hard link to a TZif file instead of a symlink and
-/// when the time zone name isn't recorded in any of the other obvious places.
-pub(crate) fn get(
+/// The returned zone may have no IANA name. For example, `/etc/localtime`
+/// may be a hard link to a TZif file that we can read directly.
+pub(super) fn get(
     db: &TimeZoneDatabase,
     custom_tz_env: Option<Option<&[u8]>>,
 ) -> Result<TimeZone, Error> {
     log_scope!();
-    // We only support caching when we own reading from the `TZ` environment
-    // variable itself.
-    if custom_tz_env.is_none() {
-        let cache = CACHE.read().unwrap();
-        if let Some(tz) = cache.get() {
-            return Ok(tz);
-        }
-    }
-    let tz = get_force(db, custom_tz_env)?;
-    if custom_tz_env.is_none() {
-        let tz = tz.clone();
-        // It's okay that we race here. We basically assume that any
-        // sufficiently close but approximately simultaneous detection of
-        // "system" time will lead to the same result. Of course, this is not
-        // strictly true, but since we invalidate the cache after a TTL, it
-        // will eventually be true in any sane environment.
-        let mut cache = CACHE.write().unwrap();
-        cache.set(tz);
-    }
-    Ok(tz)
-}
-
-/// Always attempt retrieve the system time zone. This never uses a cache.
-fn get_force(
-    db: &TimeZoneDatabase,
-    custom_tz_env: Option<Option<&[u8]>>,
-) -> Result<TimeZone, Error> {
     match get_env_tz(db, custom_tz_env) {
         Ok(Some(tz)) => {
             debug!("checked `TZ` environment variable and found {tz:?}");
