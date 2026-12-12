@@ -400,15 +400,7 @@ impl TimeZone {
     /// [CLDR XML data]: https://github.com/unicode-org/cldr/raw/main/common/supplemental/windowsZones.xml
     #[inline]
     pub fn try_system() -> Result<TimeZone, Error> {
-        #[cfg(not(feature = "tz-system"))]
-        {
-            Err(Error::from(crate::error::CrateFeatureError::TzSystem)
-                .context(E::FailedSystem))
-        }
-        #[cfg(feature = "tz-system")]
-        {
-            crate::tz::system::get(crate::tz::db(), None)
-        }
+        crate::tz::db().try_system_impl(None)
     }
 
     /// This is like [`TimeZone::try_system`], except instead of reading the
@@ -458,15 +450,7 @@ impl TimeZone {
     pub fn try_system_with_tz_env(
         tz_env_value: Option<&[u8]>,
     ) -> Result<TimeZone, Error> {
-        #[cfg(not(feature = "tz-system"))]
-        {
-            Err(Error::from(crate::error::CrateFeatureError::TzSystem)
-                .context(E::FailedSystem))
-        }
-        #[cfg(feature = "tz-system")]
-        {
-            crate::tz::system::get(crate::tz::db(), Some(tz_env_value))
-        }
+        crate::tz::db().try_system_impl(Some(tz_env_value))
     }
 
     /// A convenience function for performing a time zone database lookup for

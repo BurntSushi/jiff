@@ -361,8 +361,8 @@ pub const fn offset(hours: i8) -> Offset {
     Offset::constant(hours)
 }
 
-/// Resets Jiff's internal and global cache for this system's configured time
-/// zone.
+/// Resets the system time zone cache of the global database returned by
+/// [`db`].
 ///
 /// The next request for the system time zone will be forced to re-fetch it.
 ///
@@ -374,6 +374,6 @@ pub const fn offset(hours: i8) -> Offset {
 pub fn reset_system_time_zone_cache() {
     #[cfg(feature = "tz-system")]
     {
-        crate::tz::system::reset();
+        crate::tz::db().reset_system_time_zone_cache();
     }
 }
