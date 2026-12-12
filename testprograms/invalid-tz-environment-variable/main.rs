@@ -1,5 +1,5 @@
 use jiff::{
-    tz::{self, TimeZone},
+    tz::{self, TimeZone, TimeZoneDatabase},
     Timestamp,
 };
 
@@ -37,15 +37,30 @@ fn main() {
     unsafe {
         std::env::set_var("TZ", "JST-9");
     }
-    let tokyo = TimeZone::try_system_with_tz_env(Some(b"JST-9")).unwrap();
+    let db = TimeZoneDatabase::none();
+    let cloned = db.clone();
+    let bundled = TimeZoneDatabase::bundled();
+    let tokyo = db.try_system().unwrap();
     assert_eq!(tokyo.to_offset(Timestamp::UNIX_EPOCH), tz::offset(9));
+    assert_eq!(bundled.try_system().unwrap(), tokyo);
 
     // SAFETY: This is a single threaded program.
     unsafe {
         std::env::set_var("TZ", "HST10");
     }
-    let honolulu = TimeZone::try_system_with_tz_env(Some(b"HST10")).unwrap();
+    let honolulu = TimeZoneDatabase::none().try_system().unwrap();
     assert_eq!(honolulu.to_offset(Timestamp::UNIX_EPOCH), tz::offset(-10));
+    assert_eq!(cloned.try_system().unwrap(), tokyo);
+    assert_eq!(db.try_system_with_tz_env(Some(b"HST10")).unwrap(), honolulu);
+    assert_eq!(db.try_system().unwrap(), tokyo);
+    cloned.reset_system_time_zone_cache();
+    assert_eq!(db.try_system().unwrap(), honolulu);
+    assert_eq!(bundled.try_system().unwrap(), tokyo);
+
+    assert_eq!(
+        TimeZone::try_system_with_tz_env(Some(b"JST-9")).unwrap(),
+        tokyo,
+    );
     assert_eq!(TimeZone::try_system().unwrap(), TimeZone::UTC);
     tz::db().reset();
     assert_eq!(TimeZone::try_system().unwrap(), honolulu);
@@ -57,4 +72,5 @@ fn main() {
     assert_eq!(TimeZone::try_system().unwrap(), honolulu);
     tz::reset_system_time_zone_cache();
     assert_eq!(TimeZone::try_system().unwrap(), tokyo);
+    assert_eq!(bundled.try_system().unwrap(), tokyo);
 }

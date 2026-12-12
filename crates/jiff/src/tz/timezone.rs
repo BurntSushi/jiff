@@ -350,10 +350,13 @@ impl TimeZone {
     /// Detection of a system's default time zone is generally heuristic
     /// based and platform specific.
     ///
+    /// This uses the default global time zone database. To supply your own
+    /// database, use [`TimeZoneDatabase::try_system`](crate::tz::TimeZoneDatabase::try_system).
+    ///
     /// Note that callers should generally prefer using [`TimeZone::system`].
-    /// If a system time zone could not be found, then it falls
-    /// back to [`TimeZone::UTC`] automatically. This is often
-    /// what is recommended by [relevant standards such as
+    /// If a system time zone could not be found, then it falls back to
+    /// [`TimeZone::unknown`], which behaves like UTC. This is often what is
+    /// recommended by [relevant standards such as
     /// freedesktop.org][freedesktop-org-localtime]. Conversely, this routine
     /// is useful if detection of a system's default time zone is critical.
     ///
@@ -400,7 +403,7 @@ impl TimeZone {
     /// [CLDR XML data]: https://github.com/unicode-org/cldr/raw/main/common/supplemental/windowsZones.xml
     #[inline]
     pub fn try_system() -> Result<TimeZone, Error> {
-        crate::tz::db().try_system_impl(None)
+        crate::tz::db().try_system()
     }
 
     /// This is like [`TimeZone::try_system`], except instead of reading the
@@ -408,6 +411,9 @@ impl TimeZone {
     ///
     /// The custom environment variable value is an `Option` so that callers
     /// can simulate what happens when no `TZ` environment variable is set.
+    ///
+    /// This uses the default global time zone database. To supply your own
+    /// database, use [`TimeZoneDatabase::try_system_with_tz_env`](crate::tz::TimeZoneDatabase::try_system_with_tz_env).
     ///
     /// The provided value is expected to be in an ASCII-compatible
     /// encoding. It is supported and encouraged for callers to use
@@ -422,8 +428,7 @@ impl TimeZone {
     ///
     /// The platform specific documentation for [`TimeZone::try_system`]
     /// applies here too, with one change: instead of reading the `TZ`
-    /// environment variable, the provided value is used instead and no
-    /// environment variables are consulted.
+    /// environment variable, the provided value is used instead.
     ///
     /// Similarly, if `None` is provided, then this routine behaves like
     /// `TimeZone::try_system` when the `TZ` environment variable is not set.
@@ -450,7 +455,7 @@ impl TimeZone {
     pub fn try_system_with_tz_env(
         tz_env_value: Option<&[u8]>,
     ) -> Result<TimeZone, Error> {
-        crate::tz::db().try_system_impl(Some(tz_env_value))
+        crate::tz::db().try_system_with_tz_env(tz_env_value)
     }
 
     /// A convenience function for performing a time zone database lookup for

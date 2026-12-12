@@ -501,7 +501,58 @@ impl TimeZoneDatabase {
         Err(Error::from(E::failed_time_zone(name)))
     }
 
-    pub(super) fn try_system_impl(
+    /// Returns the system configured time zone, using this database for
+    /// lookups by time zone name.
+    ///
+    /// The `TZ` environment variable takes precedence over platform specific
+    /// detection. See [`TimeZone::system`] for platform details.
+    ///
+    /// A detected zone is cached by this database and shared with its clones.
+    /// Use [`TimeZoneDatabase::reset_system_time_zone_cache`] to clear it.
+    ///
+    /// # Errors
+    ///
+    /// This returns an error if the system time zone could not be determined,
+    /// if `TZ` is set to an invalid value, or if the `tz-system` crate feature
+    /// is disabled.
+    pub fn try_system(&self) -> Result<TimeZone, Error> {
+        self.try_system_impl(None)
+    }
+
+    /// Returns the system configured time zone with an explicit value for
+    /// the `TZ` environment variable.
+    ///
+    /// This is like [`TimeZoneDatabase::try_system`], but uses the supplied
+    /// value in place of reading `TZ` from the process environment. Pass
+    /// `None` to treat `TZ` as unset and use platform specific detection.
+    /// The value should use an ASCII-compatible encoding, such as bytes
+    /// from `OsStr::as_encoded_bytes`.
+    ///
+    /// This method bypasses the system time zone cache.
+    ///
+    /// # Errors
+    ///
+    /// This returns the same errors as [`TimeZoneDatabase::try_system`].
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use jiff::{Timestamp, tz::{self, TimeZoneDatabase}};
+    ///
+    /// let db = TimeZoneDatabase::none();
+    /// let zone = db.try_system_with_tz_env(Some(b"JST-9"))?;
+    /// assert_eq!(zone.to_offset(Timestamp::UNIX_EPOCH), tz::offset(9));
+    ///
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn try_system_with_tz_env(
+        &self,
+        tz_env_value: Option<&[u8]>,
+    ) -> Result<TimeZone, Error> {
+        self.try_system_impl(Some(tz_env_value))
+    }
+
+    fn try_system_impl(
         &self,
         _tz_env: Option<Option<&[u8]>>,
     ) -> Result<TimeZone, Error> {
@@ -875,6 +926,33 @@ fn special_time_zone(name: &str) -> Option<TimeZone> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(all(
+        feature = "tz-system",
+        feature = "tzdb-zoneinfo",
+        not(miri),
+        not(target_family = "wasm"),
+    ))]
+    #[test]
+    fn try_system_with_tz_env_uses_database() {
+        use crate::{Timestamp, tz::offset};
+
+        let dir = tempfile::TempDir::with_prefix("jiff-system-tzdb-").unwrap();
+        let region = dir.path().join("Test");
+        std::fs::create_dir(&region).unwrap();
+        std::fs::write(
+            region.join("Local"),
+            crate::tz::testdata::TzifTestFile::get("Asia/Tokyo").data,
+        )
+        .unwrap();
+
+        let env = Some(b"Test/Local".as_slice());
+        let db = TimeZoneDatabase::from_dir(dir.path()).unwrap();
+        let tz = db.try_system_with_tz_env(env).unwrap();
+        assert_eq!(tz.iana_name(), Some("Test/Local"));
+        assert_eq!(tz.to_offset(Timestamp::UNIX_EPOCH), offset(9));
+        assert!(TimeZoneDatabase::none().try_system_with_tz_env(env).is_err());
+    }
 
     /// Tests that the global database returns the bundled tzdb when the bundle
     /// is enabled but neither the zoneinfo nor concatenated databases are.
