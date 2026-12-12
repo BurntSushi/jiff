@@ -3,12 +3,15 @@ use jcore::util::ArrayStr;
 use crate::{
     error::{Error, tz::db::Error as E},
     tz::TimeZone,
-    util::{sync::Arc, utf8},
+    util::utf8,
 };
+
+use self::repr::Repr;
 
 mod bundled;
 mod concatenated;
 mod metadata;
+mod repr;
 mod zoneinfo;
 
 /// Returns a copy of the global [`TimeZoneDatabase`].
@@ -43,24 +46,13 @@ pub fn db() -> &'static TimeZoneDatabase {
         // prefer over the bundle.)
         //
         // Ref: https://github.com/BurntSushi/jiff/issues/533
-        #[cfg(any(
-            feature = "tzdb-bundle-always",
-            all(
-                feature = "tzdb-bundle-platform",
-                any(windows, target_family = "wasm"),
-            ),
-        ))]
         static DB: TimeZoneDatabase = TimeZoneDatabase {
-            inner: Repr::Bundled(bundled::Database::new()),
+            inner: if bundled::Database.is_definitively_empty() {
+                Repr::empty()
+            } else {
+                Repr::bundled()
+            },
         };
-        #[cfg(not(any(
-            feature = "tzdb-bundle-always",
-            all(
-                feature = "tzdb-bundle-platform",
-                any(windows, target_family = "wasm"),
-            ),
-        )))]
-        static DB: TimeZoneDatabase = TimeZoneDatabase::none();
         &DB
     }
     // #[cfg(all(feature = "std", not(miri)))]
@@ -221,29 +213,12 @@ pub struct TimeZoneDatabase {
     inner: Repr,
 }
 
-/// The internal representation of a `TimeZoneDatabase`.
-///
-/// The bundled database is kept out of the `Arc` because it carries no data
-/// of its own (the tzdb is compiled into the binary and any parsed zones are
-/// cached in a global). This lets it be constructed in a `const`, which is
-/// what makes it possible for `db()` to return the bundled database even when
-/// `std` is unavailable (and so there is no lazily initialized global state).
-///
-/// Ref: https://github.com/BurntSushi/jiff/issues/533
-#[derive(Clone)]
-enum Repr {
-    /// A database for which all lookups fail.
-    Empty,
-    /// The bundled database. Needs no allocation, so no `Arc`.
-    Bundled(bundled::Database),
-    /// A database backed by an `Arc` so that clones share its cache.
-    Arc(Arc<Kind>),
-}
-
 #[derive(Debug)]
 // Needed for core-only "dumb" `Arc`.
 #[cfg_attr(not(feature = "alloc"), derive(Clone))]
 enum Kind {
+    Empty,
+    Bundled,
     ZoneInfo(zoneinfo::Database),
     Concatenated(concatenated::Database),
 }
@@ -260,7 +235,7 @@ impl TimeZoneDatabase {
     /// assert_eq!(db.available().count(), 0);
     /// ```
     pub const fn none() -> TimeZoneDatabase {
-        TimeZoneDatabase { inner: Repr::Empty }
+        TimeZoneDatabase { inner: Repr::empty() }
     }
 
     /// Returns a time zone database initialized from the current environment.
@@ -329,9 +304,8 @@ impl TimeZoneDatabase {
             }
         }
 
-        let db = bundled::Database::new();
-        if !db.is_definitively_empty() {
-            return TimeZoneDatabase { inner: Repr::Bundled(db) };
+        if !bundled::Database.is_definitively_empty() {
+            return TimeZoneDatabase::new(Kind::Bundled);
         }
 
         warn!(
@@ -475,16 +449,15 @@ impl TimeZoneDatabase {
     /// [`jiff-cli`]: https://github.com/BurntSushi/jiff/tree/master/crates/jiff-cli
     /// [localization of time zone names]: https://github.com/BurntSushi/jiff/issues/258
     pub fn bundled() -> TimeZoneDatabase {
-        let db = bundled::Database::new();
-        if db.is_definitively_empty() {
+        if bundled::Database.is_definitively_empty() {
             warn!("could not find embedded/bundled zoneinfo");
         }
-        TimeZoneDatabase { inner: Repr::Bundled(db) }
+        TimeZoneDatabase::new(Kind::Bundled)
     }
 
     /// Creates a new DB from the internal kind.
     fn new(kind: Kind) -> TimeZoneDatabase {
-        TimeZoneDatabase { inner: Repr::Arc(Arc::new(kind)) }
+        TimeZoneDatabase { inner: Repr::new(kind) }
     }
 
     /// Returns a [`TimeZone`] corresponding to the IANA time zone identifier
@@ -511,17 +484,15 @@ impl TimeZoneDatabase {
     /// ```
     pub fn get(&self, name: &str) -> Result<TimeZone, Error> {
         log_scope!();
-        let found = match self.inner {
-            Repr::Empty => {
+        let found = match *self.inner.kind() {
+            Kind::Empty => {
                 return Err(Error::from(
                     E::failed_time_zone_no_database_configured(name),
                 ));
             }
-            Repr::Bundled(ref db) => db.get(name),
-            Repr::Arc(ref kind) => match **kind {
-                Kind::ZoneInfo(ref db) => db.get(name),
-                Kind::Concatenated(ref db) => db.get(name),
-            },
+            Kind::Bundled => bundled::Database.get(name),
+            Kind::ZoneInfo(ref db) => db.get(name),
+            Kind::Concatenated(ref db) => db.get(name),
         };
         if let Some(tz) = found {
             trace!("found time zone `{name}` in {db:?}", db = self);
@@ -550,13 +521,11 @@ impl TimeZoneDatabase {
     /// ```
     pub fn available<'d>(&'d self) -> TimeZoneNameIter<'d> {
         log_scope!();
-        match self.inner {
-            Repr::Empty => TimeZoneNameIter::empty(),
-            Repr::Bundled(ref db) => db.available(),
-            Repr::Arc(ref kind) => match **kind {
-                Kind::ZoneInfo(ref db) => db.available(),
-                Kind::Concatenated(ref db) => db.available(),
-            },
+        match *self.inner.kind() {
+            Kind::Empty => TimeZoneNameIter::empty(),
+            Kind::Bundled => bundled::Database.available(),
+            Kind::ZoneInfo(ref db) => db.available(),
+            Kind::Concatenated(ref db) => db.available(),
         }
     }
 
@@ -571,13 +540,11 @@ impl TimeZoneDatabase {
     /// invalidation heuristics to kick in.
     pub fn reset(&self) {
         log_scope!();
-        match self.inner {
-            Repr::Empty => {}
-            Repr::Bundled(ref db) => db.reset(),
-            Repr::Arc(ref kind) => match **kind {
-                Kind::ZoneInfo(ref db) => db.reset(),
-                Kind::Concatenated(ref db) => db.reset(),
-            },
+        match *self.inner.kind() {
+            Kind::Empty => {}
+            Kind::Bundled => bundled::Database.reset(),
+            Kind::ZoneInfo(ref db) => db.reset(),
+            Kind::Concatenated(ref db) => db.reset(),
         }
     }
 
@@ -599,13 +566,11 @@ impl TimeZoneDatabase {
     /// assert!(db.is_definitively_empty());
     /// ```
     pub fn is_definitively_empty(&self) -> bool {
-        match self.inner {
-            Repr::Empty => true,
-            Repr::Bundled(ref db) => db.is_definitively_empty(),
-            Repr::Arc(ref kind) => match **kind {
-                Kind::ZoneInfo(ref db) => db.is_definitively_empty(),
-                Kind::Concatenated(ref db) => db.is_definitively_empty(),
-            },
+        match *self.inner.kind() {
+            Kind::Empty => true,
+            Kind::Bundled => bundled::Database.is_definitively_empty(),
+            Kind::ZoneInfo(ref db) => db.is_definitively_empty(),
+            Kind::Concatenated(ref db) => db.is_definitively_empty(),
         }
     }
 }
@@ -613,13 +578,11 @@ impl TimeZoneDatabase {
 impl core::fmt::Debug for TimeZoneDatabase {
     fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
         f.write_str("TimeZoneDatabase(")?;
-        match self.inner {
-            Repr::Empty => return f.write_str("unavailable)"),
-            Repr::Bundled(ref db) => core::fmt::Debug::fmt(db, f)?,
-            Repr::Arc(ref kind) => match **kind {
-                Kind::ZoneInfo(ref db) => core::fmt::Debug::fmt(db, f)?,
-                Kind::Concatenated(ref db) => core::fmt::Debug::fmt(db, f)?,
-            },
+        match *self.inner.kind() {
+            Kind::Empty => return f.write_str("unavailable)"),
+            Kind::Bundled => core::fmt::Debug::fmt(&bundled::Database, f)?,
+            Kind::ZoneInfo(ref db) => core::fmt::Debug::fmt(db, f)?,
+            Kind::Concatenated(ref db) => core::fmt::Debug::fmt(db, f)?,
         }
         f.write_str(")")
     }
@@ -903,10 +866,8 @@ mod tests {
 
     /// This tests that the size of a time zone database is kept small.
     ///
-    /// It's two words because the bundled database is stored outside the
-    /// `Arc` (so it can be constructed in a `const`, see `db()` and #533),
-    /// which means the representation needs a tag to distinguish it from the
-    /// empty and `Arc`-backed variants.
+    /// With allocation, the second word holds the state for lazy
+    /// initialization or a tag for databases with no shared state.
     ///
     /// I think it would probably be okay to make this bigger if we had a
     /// good reason to, but it seems sensible to put a road-block to avoid
