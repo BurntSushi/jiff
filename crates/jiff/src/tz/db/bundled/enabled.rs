@@ -4,10 +4,6 @@ use crate::tz::{TimeZone, TimeZoneNameIter, db::special_time_zone};
 pub(crate) struct Database;
 
 impl Database {
-    pub(crate) const fn new() -> Database {
-        Database
-    }
-
     pub(crate) fn reset(&self) {
         #[cfg(feature = "std")]
         self::global::clear();
@@ -42,7 +38,7 @@ impl Database {
         TimeZoneNameIter::from_iter(available())
     }
 
-    pub(crate) fn is_definitively_empty(&self) -> bool {
+    pub(crate) const fn is_definitively_empty(&self) -> bool {
         false
     }
 }
