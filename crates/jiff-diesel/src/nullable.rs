@@ -10,7 +10,17 @@ use crate::ToDiesel;
 ///
 /// This can be used when deriving [`diesel::deserialize::Queryable`]
 /// or [`diesel::deserialize::QueryableByName`] trait implementations.
-#[derive(Clone, Copy, Debug, diesel::deserialize::FromSqlRow)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    PartialEq,
+    PartialOrd,
+    Ord,
+    diesel::deserialize::FromSqlRow,
+)]
 #[cfg_attr(
     any(feature = "mysql", feature = "postgres", feature = "sqlite"),
     derive(diesel::expression::AsExpression)
@@ -133,6 +143,11 @@ where
     Clone,
     Copy,
     Debug,
+    Eq,
+    Hash,
+    PartialEq,
+    PartialOrd,
+    Ord,
     diesel::expression::AsExpression,
     diesel::deserialize::FromSqlRow,
 )]
@@ -206,6 +221,11 @@ where
     Clone,
     Copy,
     Debug,
+    Eq,
+    Hash,
+    PartialEq,
+    PartialOrd,
+    Ord,
     diesel::expression::AsExpression,
     diesel::deserialize::FromSqlRow,
 )]
@@ -279,6 +299,11 @@ where
     Clone,
     Copy,
     Debug,
+    Eq,
+    Hash,
+    PartialEq,
+    PartialOrd,
+    Ord,
     diesel::expression::AsExpression,
     diesel::deserialize::FromSqlRow,
 )]
@@ -392,5 +417,28 @@ where
         bytes: Option<<DB as Backend>::RawValue<'_>>,
     ) -> diesel::deserialize::Result<Self> {
         FromSql::from_nullable_sql(bytes).map(NullableSpan)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn assert_traits<T: Eq + Ord + core::hash::Hash>() {}
+
+    #[test]
+    fn nullable_wrappers_compare_and_hash() {
+        assert_traits::<NullableTimestamp>();
+        assert_traits::<NullableDateTime>();
+        assert_traits::<NullableDate>();
+        assert_traits::<NullableTime>();
+
+        let none = NullableDate::from(None);
+        let early = NullableDate::from(Some(jiff::civil::date(2024, 1, 1)));
+        let late = NullableDate::from(Some(jiff::civil::date(2025, 1, 1)));
+        assert_eq!(early, early);
+        assert_ne!(early, late);
+        // `None` sorts before `Some`, matching `Option`.
+        assert!(none < early && early < late);
     }
 }
