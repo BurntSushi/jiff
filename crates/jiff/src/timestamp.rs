@@ -2828,7 +2828,10 @@ impl Iterator for TimestampSeries {
     fn next(&mut self) -> Option<Timestamp> {
         let duration = self.duration?;
         let this = self.ts;
-        self.ts = self.ts.checked_add_duration(duration).ok()?;
+        match this.checked_add_duration(duration) {
+            Ok(next) => self.ts = next,
+            Err(_) => self.duration = None,
+        }
         Some(this)
     }
 }
@@ -3843,6 +3846,22 @@ mod tests {
             Timestamp::MAX.saturating_sub(Span::new().days(1)).unwrap_err(),
             @"operation can only be performed with units of hours or smaller, but found non-zero 'day' units (operations on `jiff::Timestamp`, `jiff::tz::Offset` and `jiff::civil::Time` don't support calendar units in a `jiff::Span`)",
         )
+    }
+
+    #[test]
+    fn timestamp_series_boundaries() {
+        for (end, step) in [
+            (Timestamp::MAX, 1.nanosecond()),
+            (Timestamp::MIN, -1.nanosecond()),
+        ] {
+            let start = end - step;
+            assert!(start.series(step).eq([start, end]));
+
+            let mut series = end.series(step);
+            assert_eq!(series.next(), Some(end));
+            assert_eq!(series.next(), None);
+            assert_eq!(series.next(), None);
+        }
     }
 
     quickcheck::quickcheck! {
