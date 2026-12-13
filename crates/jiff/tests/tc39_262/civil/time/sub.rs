@@ -63,6 +63,7 @@ fn argument_duration_max() {
     let t2 = t1.wrapping_sub(span);
     assert_eq!(t2, expected);
 
+    let expected = time(6, 48, 21, 875_245_057);
     let span = Span::new().hours(175_307_591).nanoseconds(65498124754943i64);
     let t2 = t1.wrapping_sub(span);
     assert_eq!(t2, expected);
@@ -109,6 +110,7 @@ fn argument_duration_min() {
     let t2 = t1.wrapping_sub(span);
     assert_eq!(t2, expected);
 
+    let expected = time(17, 11, 38, 124_754_943);
     let span = Span::new().hours(-175_307_591).nanoseconds(-65498124754943i64);
     let t2 = t1.wrapping_sub(span);
     assert_eq!(t2, expected);

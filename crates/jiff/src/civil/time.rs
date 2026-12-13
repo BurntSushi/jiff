@@ -705,21 +705,16 @@ impl Time {
 
     #[inline]
     fn wrapping_add_span(self, span: Span) -> Time {
-        let sum = self
-            .to_nanosecond()
-            .wrapping_add(
-                i64::from(span.get_hours()).wrapping_mul(c::NANOS_PER_HOUR),
-            )
-            .wrapping_add(span.get_minutes().wrapping_mul(c::NANOS_PER_MIN))
-            .wrapping_add(span.get_seconds().wrapping_mul(c::NANOS_PER_SEC))
-            .wrapping_add(
-                span.get_milliseconds().wrapping_mul(c::NANOS_PER_MILLI),
-            )
-            .wrapping_add(
-                span.get_microseconds().wrapping_mul(c::NANOS_PER_MICRO),
-            )
-            .wrapping_add(span.get_nanoseconds());
-        let civil_day_nanosecond = sum.rem_euclid(c::NANOS_PER_CIVIL_DAY);
+        // Accumulate in i128 so the only wrap is at the day boundary.
+        let sum = i128::from(self.to_nanosecond())
+            + i128::from(span.to_hms_seconds()) * i128::from(c::NANOS_PER_SEC)
+            + i128::from(span.get_milliseconds())
+                * i128::from(c::NANOS_PER_MILLI)
+            + i128::from(span.get_microseconds())
+                * i128::from(c::NANOS_PER_MICRO)
+            + i128::from(span.get_nanoseconds());
+        let civil_day_nanosecond =
+            sum.rem_euclid(i128::from(c::NANOS_PER_CIVIL_DAY)) as i64;
         // OK because of the modulus by `NANOS_PER_CIVIL_DAY`.
         Time::from_nanosecond(civil_day_nanosecond).unwrap()
     }
@@ -3506,6 +3501,13 @@ mod tests {
     }
 
     #[test]
+    fn wrapping_add_then_sub_large_span() {
+        let start = time(0, 0, 0, 1);
+        let span = Span::new().nanoseconds(i64::MAX);
+        assert_eq!(start.wrapping_add(span).wrapping_sub(span), start);
+    }
+
+    #[test]
     fn wrapping_add_span_max() {
         let span = Span::new()
             .hours(b::SpanHours::MAX)
@@ -3515,7 +3517,8 @@ mod tests {
             .microseconds(b::SpanMicroseconds::MAX)
             .nanoseconds(b::SpanNanoseconds::MAX);
         let t = Time::midnight().wrapping_add(span);
-        assert_eq!(t, Time::new(0, 42, 38, 811_897_855).unwrap());
+        // The other fields add whole days at their maximum values.
+        assert_eq!(t, time(23, 47, 16, 854_775_807));
     }
 
     #[test]
@@ -3528,7 +3531,8 @@ mod tests {
             .microseconds(b::SpanMicroseconds::MIN)
             .nanoseconds(b::SpanNanoseconds::MIN);
         let t = Time::midnight().wrapping_add(span);
-        assert_eq!(t, Time::new(23, 17, 21, 188_102_145).unwrap());
+        // The other fields subtract whole days at their minimum values.
+        assert_eq!(t, time(0, 12, 43, 145_224_193));
     }
 
     #[test]
