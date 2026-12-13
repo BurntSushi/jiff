@@ -459,7 +459,10 @@ pub mod timestamp {
     use serde_core::de;
 
     /// A generic visitor for `Option<Timestamp>`.
-    struct OptionalVisitor<V>(V);
+    enum OptionalVisitor<V> {
+        I64(V),
+        I128(V),
+    }
 
     impl<'de, V: de::Visitor<'de, Value = crate::Timestamp>> de::Visitor<'de>
         for OptionalVisitor<V>
@@ -480,7 +483,11 @@ pub mod timestamp {
             self,
             de: D,
         ) -> Result<Option<crate::Timestamp>, D::Error> {
-            de.deserialize_i64(self.0).map(Some)
+            match self {
+                OptionalVisitor::I64(visitor) => de.deserialize_i64(visitor),
+                OptionalVisitor::I128(visitor) => de.deserialize_i128(visitor),
+            }
+            .map(Some)
         }
 
         #[inline]
@@ -663,7 +670,7 @@ pub mod timestamp {
             pub fn deserialize<'de, D: serde_core::Deserializer<'de>>(
                 de: D,
             ) -> Result<Option<crate::Timestamp>, D::Error> {
-                de.deserialize_option(super::super::OptionalVisitor(
+                de.deserialize_option(super::super::OptionalVisitor::I64(
                     super::Visitor,
                 ))
             }
@@ -833,7 +840,7 @@ pub mod timestamp {
             pub fn deserialize<'de, D: serde_core::Deserializer<'de>>(
                 de: D,
             ) -> Result<Option<crate::Timestamp>, D::Error> {
-                de.deserialize_option(super::super::OptionalVisitor(
+                de.deserialize_option(super::super::OptionalVisitor::I64(
                     super::Visitor,
                 ))
             }
@@ -1003,7 +1010,7 @@ pub mod timestamp {
             pub fn deserialize<'de, D: serde_core::Deserializer<'de>>(
                 de: D,
             ) -> Result<Option<crate::Timestamp>, D::Error> {
-                de.deserialize_option(super::super::OptionalVisitor(
+                de.deserialize_option(super::super::OptionalVisitor::I64(
                     super::Visitor,
                 ))
             }
@@ -1112,7 +1119,7 @@ pub mod timestamp {
             pub fn deserialize<'de, D: serde_core::Deserializer<'de>>(
                 de: D,
             ) -> Result<Option<crate::Timestamp>, D::Error> {
-                de.deserialize_option(super::super::OptionalVisitor(
+                de.deserialize_option(super::super::OptionalVisitor::I128(
                     super::Visitor,
                 ))
             }
@@ -2474,6 +2481,12 @@ mod tests {
             Some(Timestamp::from_nanosecond(1517644800_123456789).unwrap())
         );
         assert_eq!(serde_json::to_string(&got).unwrap(), json);
+
+        for ts in [Timestamp::MIN, Timestamp::MAX] {
+            let json = serde_json::to_string(&Data { ts: Some(ts) }).unwrap();
+            let got: Data = serde_json::from_str(&json).unwrap();
+            assert_eq!(got.ts, Some(ts));
+        }
     }
 
     #[test]
@@ -2488,7 +2501,9 @@ mod tests {
             ts: Option<Timestamp>,
         }
 
-        let expected = Data { ts: Some(Timestamp::constant(123_456_789, 0)) };
+        let ns = i128::from(i64::MAX) + 1;
+        let expected =
+            Data { ts: Some(Timestamp::from_nanosecond(ns).unwrap()) };
 
         let serialized = postcard::to_allocvec(&expected).unwrap();
         let deserialized: Data = postcard::from_bytes(&serialized).unwrap();
