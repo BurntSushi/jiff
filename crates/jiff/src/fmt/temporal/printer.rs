@@ -653,7 +653,7 @@ impl DateTimePrinter {
         abbreviation: &str,
         wtr: &mut BorrowedWriter<'_, '_, '_>,
     ) -> Result<(), Error> {
-        if abbreviation.chars().any(|ch| ch == '+' || ch == '-') {
+        if abbreviation.bytes().any(|b| !b.is_ascii_alphabetic()) {
             wtr.write_ascii_char(b'<')?;
             wtr.write_str(abbreviation)?;
             wtr.write_ascii_char(b'>')?;
@@ -1649,6 +1649,11 @@ mod tests {
             TimeZone::posix("<+09>-9<-10>-10,M3.2.0/1:23:45,J365/-1").unwrap();
         let got = to_string(p(), tz);
         assert_eq!(got, "<+09>-9<-10>,M3.2.0/1:23:45,J365/-1");
+
+        for input in ["<ABC1>0", "<123>0", "EST5<EDT1>,M3.2.0,M11.1.0"] {
+            let tz = TimeZone::posix(input).unwrap();
+            assert_eq!(to_string(p(), tz), input);
+        }
 
         let tz = TimeZone::posix(
             "ABCDEFGHIJKLMNOPQRSTUVWXY5ABCDEFGHIJKLMNOPQRSTUVWXYT,M3.2.0,M11.1.0",
