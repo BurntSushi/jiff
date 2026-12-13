@@ -636,13 +636,7 @@ impl Offset {
             return Err(err);
         }
 
-        let span = b::OffsetTotalSeconds::check(
-            span.to_invariant_duration().as_secs(),
-        )?;
-        // No overflow is possible here because even `Offset::MIN +
-        // Offset::MIN` fits into an `i32`. And note that the number of seconds
-        // in the span is limited to the range supported by `Offset`.
-        Offset::from_seconds(span + self.seconds())
+        self.checked_add_duration(span.to_invariant_duration())
     }
 
     #[inline]
@@ -650,9 +644,14 @@ impl Offset {
         self,
         duration: SignedDuration,
     ) -> Result<Offset, Error> {
-        let duration = b::OffsetTotalSeconds::check(duration.as_secs())
-            .context(E::OverflowAddSignedDuration)?;
-        Offset::from_seconds(duration + self.seconds())
+        // The difference between two offsets can exceed Offset::MAX,
+        // but it always fits in an i32.
+        let seconds = i32::try_from(duration.as_secs())
+            .map_err(|_| E::OverflowAddSignedDuration)?;
+        self.inner
+            .checked_add(seconds)
+            .map(Offset::from_jcore)
+            .map_err(Error::jcore_range)
     }
 
     /// This routine is identical to [`Offset::checked_add`] with the duration
@@ -805,10 +804,11 @@ impl Offset {
     ///     -(5 * 60 * 60).seconds().fieldwise(),
     /// );
     /// // The maximum span you can get:
-    /// assert_eq!(
-    ///     tz::Offset::MIN.until(tz::Offset::MAX),
-    ///     187_198.seconds().fieldwise(),
-    /// );
+    /// let (min, max) = (tz::Offset::MIN, tz::Offset::MAX);
+    /// let span = min.until(max);
+    /// assert_eq!(span, 187_198.seconds().fieldwise());
+    /// assert_eq!(min.checked_add(span).unwrap(), max);
+    /// assert_eq!(max.checked_sub(span).unwrap(), min);
     /// ```
     #[inline]
     pub fn until(self, other: Offset) -> Span {
@@ -878,6 +878,12 @@ impl Offset {
     ///     tz::Offset::UTC.duration_until(tz::offset(-5)),
     ///     SignedDuration::from_hours(-5),
     /// );
+    ///
+    /// let (west, east) = (tz::offset(-12), tz::offset(14));
+    /// let duration = west.duration_until(east);
+    /// assert_eq!(west.checked_add(duration).unwrap(), east);
+    /// assert_eq!(east.checked_sub(duration).unwrap(), west);
+    /// assert_eq!(west.saturating_add(duration).unwrap(), east);
     /// ```
     #[inline]
     pub fn duration_until(self, other: Offset) -> SignedDuration {
