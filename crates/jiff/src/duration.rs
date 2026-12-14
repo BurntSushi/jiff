@@ -70,27 +70,9 @@ impl Duration {
                 }
             }
             Duration::Unsigned(udur) => {
-                // We can permit negating i64::MIN.unsigned_abs() to
-                // i64::MIN, but we need to handle it specially since
-                // i64::MIN.unsigned_abs() exceeds i64::MAX.
-                let sdur = if udur.as_secs() == i64::MIN.unsigned_abs() {
-                    SignedDuration::new_unchecked(
-                        i64::MIN,
-                        // OK because `udur.subsec_nanos()` < 999_999_999.
-                        -i32::try_from(udur.subsec_nanos()).unwrap(),
-                    )
-                } else {
-                    // The negation here is always correct because it can only
-                    // panic with `sdur.as_secs() == i64::MIN`, which is
-                    // impossible because it must be positive.
-                    //
-                    // Otherwise, this is the only failure point in this entire
-                    // routine. And specifically, we fail here in precisely
-                    // the cases where `udur.as_secs() > |i64::MIN|`.
-                    -SignedDuration::try_from(udur)
-                        .context(E::FailedNegateUnsignedDuration)?
-                };
-                Ok(Duration::Signed(sdur))
+                SignedDuration::try_from_negated_unsigned(udur)
+                    .map(Duration::Signed)
+                    .context(E::FailedNegateUnsignedDuration)
             }
         }
     }
