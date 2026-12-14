@@ -2008,6 +2008,22 @@ impl SignedDuration {
         ))
     }
 
+    /// Converts the negation of an unsigned duration to a signed duration.
+    #[inline]
+    pub(crate) fn try_from_negated_unsigned(
+        dur: Duration,
+    ) -> Result<SignedDuration, Error> {
+        // Handle the magnitude of i64::MIN before converting the seconds.
+        if dur.as_secs() == i64::MIN.unsigned_abs() {
+            // The fractional part is always less than 1_000_000_000.
+            let nanos = -i32::try_from(dur.subsec_nanos()).unwrap();
+            return Ok(SignedDuration::new_unchecked(i64::MIN, nanos));
+        }
+        // A successful conversion is nonnegative, so negation is safe.
+        let dur = SignedDuration::try_from(dur)?;
+        Ok(-dur)
+    }
+
     /// Returns a number that represents the sign of this duration.
     ///
     /// * When [`SignedDuration::is_zero`] is true, this returns `0`.
@@ -2169,18 +2185,12 @@ impl SignedDuration {
         time2: std::time::SystemTime,
     ) -> Result<SignedDuration, Error> {
         match time2.duration_since(time1) {
-            Ok(dur) => {
-                SignedDuration::try_from(dur).context(E::ConvertSystemTime)
-            }
+            Ok(dur) => SignedDuration::try_from(dur),
             Err(err) => {
-                let dur = err.duration();
-                let dur = SignedDuration::try_from(dur)
-                    .context(E::ConvertSystemTime)?;
-                dur.checked_neg()
-                    .ok_or_else(b::SignedDurationSeconds::error)
-                    .context(E::ConvertSystemTime)
+                SignedDuration::try_from_negated_unsigned(err.duration())
             }
         }
+        .context(E::ConvertSystemTime)
     }
 }
 
@@ -3057,6 +3067,32 @@ mod tests {
     #[should_panic]
     fn new_fail_negative() {
         SignedDuration::new(i64::MIN, -1_000_000_000);
+    }
+
+    #[cfg(feature = "std")]
+    #[test]
+    fn system_until_limits() {
+        use std::time::SystemTime;
+
+        let epoch = SystemTime::UNIX_EPOCH;
+        let magnitude = Duration::from_secs(i64::MIN.unsigned_abs());
+        // SystemTime's range varies by platform.
+        let Some(earlier) = epoch.checked_sub(magnitude) else {
+            return;
+        };
+        assert_eq!(
+            SignedDuration::system_until(epoch, earlier).unwrap(),
+            SignedDuration::from_secs(i64::MIN),
+        );
+        assert!(SignedDuration::system_until(earlier, epoch).is_err());
+
+        let later = epoch + Duration::from_secs(1);
+        let just_before = later - Duration::from_nanos(1);
+        assert_eq!(
+            SignedDuration::system_until(just_before, earlier).unwrap(),
+            SignedDuration::MIN,
+        );
+        assert!(SignedDuration::system_until(later, earlier).is_err());
     }
 
     #[test]
