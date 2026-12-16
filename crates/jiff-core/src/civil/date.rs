@@ -130,22 +130,21 @@ impl Date {
     ) -> Result<Date, RangeError> {
         let year = rtry!(b::Year::checkc(year as i64));
         let day = rtry!(b::DayOfYear::checkc(day as i64));
-        let start = Date { year, month: 1, day: 1 }.to_unix_epoch_day();
-        let end = match start.checked_add(day as i32 - 1) {
-            Ok(end) => end.to_date(),
-            // This can only happen when `year=9999` and `day=366`.
-            Err(_) => {
-                rbail!(b::SpecialBoundsError::DateInvalidDayOfYear { year })
-            }
-        };
-        // If we overflowed into the next year, then `day` is too big.
-        if year != end.year {
-            // Can only happen given day=366 and this is a leap year.
-            debug_assert!(day == 366);
-            debug_assert!(!civil::is_leap_year(year));
-            rbail!(b::SpecialBoundsError::DateInvalidDayOfYear { year })
+        // The day of the year counting from zero. OK because `day >= 1`.
+        let day0 = (day - 1) as u32;
+        // Number the day as it would be in a leap year, which in a common year
+        // means adding one. This assumption folds past March, but we don't use
+        // the number for Jan/Feb. This also makes day 366 of a common year out
+        // of range just like day 367 of a leap year.
+        let leap_day0 = day0 + !civil::is_leap_year(year) as u32;
+        if leap_day0 >= 366 {
+            rbail!(b::SpecialBoundsError::DateInvalidDayOfYear { year });
         }
-        Ok(end)
+        // March 1 is day 60 (counting from zero) of a leap year. Moving it and
+        // every later day forward by one pads February to 30 days.
+        let padded = if leap_day0 < 60 { day0 } else { leap_day0 + 1 };
+        let (month, day) = month_and_day_from_padded_day_of_year(padded);
+        Ok(Date { year, month, day })
     }
 
     /// Returns the date corresponding to the day of the given year. The day
@@ -161,12 +160,15 @@ impl Date {
         day: i16,
     ) -> Result<Date, RangeError> {
         let year = rtry!(b::Year::checkc(year as i64));
-        let mut day = rtry!(b::DayOfYearNoLeap::checkc(day as i64));
-        if day >= 60 && civil::is_leap_year(year) {
-            day += 1;
-        }
-        // The boundary check above guarantees this always succeeds.
-        Ok(unwrapr!(Date::from_day_of_year(year, day), "valid day of year"))
+        let day = rtry!(b::DayOfYearNoLeap::checkc(day as i64));
+        // The day of the year counting from zero. OK because `day >= 1`.
+        let day0 = (day - 1) as u32;
+        // Skipping February 29 numbers days as in a common year, where March 1
+        // is day 59 (counting from zero). Moving it and every later day forward
+        // by two pads February to 30 days.
+        let padded = if day0 < 59 { day0 } else { day0 + 2 };
+        let (month, day) = month_and_day_from_padded_day_of_year(padded);
+        Ok(Date { year, month, day })
     }
 
     /// Returns the year component of this date.
@@ -207,13 +209,7 @@ impl Date {
     /// Otherwise, the value is in the range `1..=365`.
     #[inline]
     pub const fn day_of_year(self) -> i16 {
-        const DAYS_BY_MONTH_NO_LEAP: [i16; 14] =
-            [0, 0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334, 365];
-        const DAYS_BY_MONTH_LEAP: [i16; 14] =
-            [0, 0, 31, 60, 91, 121, 152, 182, 213, 244, 274, 305, 335, 366];
-        const TABLES: [[i16; 14]; 2] =
-            [DAYS_BY_MONTH_NO_LEAP, DAYS_BY_MONTH_LEAP];
-        TABLES[self.in_leap_year() as usize][self.month() as usize]
+        days_before_month(self.in_leap_year(), self.month())
             + (self.day() as i16)
     }
 
@@ -228,16 +224,11 @@ impl Date {
     /// December 31, even for leap years.
     #[inline]
     pub const fn day_of_year_no_leap(self) -> Option<i16> {
-        let mut days = self.day_of_year();
-        if self.in_leap_year() {
-            // day=60 is Feb 29
-            if days == 60 {
-                return None;
-            } else if days > 60 {
-                days -= 1;
-            }
+        if self.month() == 2 && self.day() == 29 {
+            return None;
         }
-        Some(days)
+        // Every other day is numbered as it would be in a common year.
+        Some(days_before_month(false, self.month()) + (self.day() as i16))
     }
 
     /// Returns the first date of the month for this date.
@@ -1300,6 +1291,56 @@ impl PartialOrd for ISOWeekDate {
     }
 }
 
+/// Returns the number of days in the year before the first day of `month`.
+///
+/// `month` must be in the range `1..=12`.
+#[inline]
+const fn days_before_month(leap: bool, month: i8) -> i16 {
+    // This is one flat table indexed by `(leap << 4) | month`, rather than
+    // a `[[i16; 13]; 2]` indexed by `[leap][month]`. When picking a row of
+    // the latter, LLVM can emit a branch on `leap`, which is unpredictable
+    // on mixed inputs.
+    const DAYS_BEFORE_MONTH: [i16; 32] = {
+        const COMMON: [i16; 13] =
+            [0, 0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334];
+        const LEAP: [i16; 13] =
+            [0, 0, 31, 60, 91, 121, 152, 182, 213, 244, 274, 305, 335];
+        let mut table = [0; 32];
+        let mut month = 0;
+        while month < 13 {
+            table[month] = COMMON[month];
+            table[16 + month] = LEAP[month];
+            month += 1;
+        }
+        table
+    };
+    // Masking makes the index OBVIOUSLY in bounds
+    DAYS_BEFORE_MONTH[((leap as usize) << 4) | (month as usize & 15)]
+}
+
+/// Returns the month and day of the given day of the year (counting from
+/// zero), in a year where February has been padded to 30 days.
+///
+/// `day` must be in the range `0..=366`.
+#[inline]
+const fn month_and_day_from_padded_day_of_year(day: u32) -> (i8, i8) {
+    // With February padded to 30 days, the months are 31, 30, 31, 30, 31, 30,
+    // 31, 31, 30, 31, 30 and 31 days long. That's regular enough for a single
+    // affine function, in the style of Neri-Schneider (see
+    // `UnixEpochDay::to_date`), to find both the month and the day: the
+    // month is the high 16 bits and the day is the low 16 bits divided by
+    // the slope. 65_536 / 2_142 is about 30.6 days per month, and 65_536
+    // of the offset makes the month start at 1. The rest of the offset was
+    // found by trying every value for every day: any offset in
+    // `66_766..=66_811` works, and this is the middle one.
+    const SLOPE: u32 = 2_142;
+    const OFFSET: u32 = 66_789;
+    let n = SLOPE * day + OFFSET;
+    let month = n / 65_536;
+    let day = (n % 65_536) / SLOPE + 1;
+    (month as i8, day as i8)
+}
+
 /// Returns the Unix epoch day corresponding to the first day in the ISO 8601
 /// week year given.
 ///
@@ -1540,6 +1581,83 @@ mod tests {
                 }
             }
         }
+    }
+
+    // The round trip tests above would pass if `day_of_year` and
+    // `from_day_of_year` were wrong in matching ways, so this checks the
+    // numbering itself.
+    #[test]
+    fn day_of_year_counts_up_from_one() {
+        for year in b::Year::MIN..=b::Year::MAX {
+            let mut doy = 0;
+            let mut doy_no_leap = 0;
+            for month in b::Month::MIN..=b::Month::MAX {
+                for day in b::Day::MIN..=civil::days_in_month(year, month) {
+                    let d = date(year, month, day);
+                    doy += 1;
+                    assert_eq!(d.day_of_year(), doy, "{d:?}");
+                    if month == 2 && day == 29 {
+                        assert_eq!(d.day_of_year_no_leap(), None, "{d:?}");
+                    } else {
+                        doy_no_leap += 1;
+                        assert_eq!(
+                            d.day_of_year_no_leap(),
+                            Some(doy_no_leap),
+                            "{d:?}",
+                        );
+                    }
+                }
+            }
+            assert_eq!(doy, civil::days_in_year(year));
+            assert_eq!(doy_no_leap, 365);
+        }
+    }
+
+    #[test]
+    fn day_of_year_out_of_range() {
+        let bounds_err = |day: i16| {
+            Err(RangeError::from(
+                b::DayOfYear::checkc(day as i64).unwrap_err(),
+            ))
+        };
+        let no_leap_bounds_err = |day: i16| {
+            let err = b::DayOfYearNoLeap::checkc(day as i64).unwrap_err();
+            Err(RangeError::from(err))
+        };
+        for year in b::Year::MIN..=b::Year::MAX {
+            for day in [i16::MIN, -1, 0, 367, i16::MAX] {
+                let got = Date::from_day_of_year(year, day);
+                assert_eq!(got, bounds_err(day), "{year}, {day}");
+            }
+            if !civil::is_leap_year(year) {
+                let got = Date::from_day_of_year(year, 366);
+                let want =
+                    b::SpecialBoundsError::DateInvalidDayOfYear { year };
+                assert_eq!(got, Err(want.into()), "{year}");
+            }
+            for day in [i16::MIN, -1, 0, 366, 367, i16::MAX] {
+                let got = Date::from_day_of_year_no_leap(year, day);
+                assert_eq!(got, no_leap_bounds_err(day), "{year}, {day}");
+            }
+        }
+    }
+
+    #[test]
+    fn padded_day_of_year_to_month_and_day() {
+        // February padded to 30 days.
+        let lengths = [31, 30, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+        let mut padded_day = 0;
+        for (month, length) in (1..).zip(lengths) {
+            for day in 1..=length {
+                assert_eq!(
+                    month_and_day_from_padded_day_of_year(padded_day),
+                    (month, day),
+                    "{padded_day}",
+                );
+                padded_day += 1;
+            }
+        }
+        assert_eq!(padded_day, 367);
     }
 
     #[test]
