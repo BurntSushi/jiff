@@ -10,6 +10,8 @@ pub(super) fn define(c: &mut Criterion) {
     add_days(c);
     add_years_months_days(c);
     day_of_year_get(c);
+    day_of_year_no_leap_get(c);
+    from_day_of_year(c);
     days_in_month(c);
     difference_days(c);
     weekday(c);
@@ -131,6 +133,78 @@ fn day_of_year_get(c: &mut Criterion) {
     benchmark(c, format!("{NAME}/noleap/jiff"), |b| {
         b.iter(|| {
             assert_eq!(bb(date).day_of_year(), 181);
+        })
+    });
+}
+
+/// Measures the timing for `civil::Date::day_of_year_no_leap`.
+fn day_of_year_no_leap_get(c: &mut Criterion) {
+    const NAME: &str = "date/day_of_year_no_leap/get";
+
+    for (label, date, expected) in [
+        ("leap", civil::date(2024, 6, 30), Some(181)),
+        ("noleap", civil::date(2023, 6, 30), Some(181)),
+        ("feb29", civil::date(2024, 2, 29), None),
+    ] {
+        benchmark(c, format!("{NAME}/{label}/jiff"), |b| {
+            b.iter(|| {
+                assert_eq!(bb(date).day_of_year_no_leap(), expected);
+            })
+        });
+    }
+}
+
+/// Measures the timing for building a civil date from a day of the year.
+fn from_day_of_year(c: &mut Criterion) {
+    const NAME: &str = "date/from_day_of_year";
+
+    for (label, year, day, expected) in [
+        ("leap", 2024, 182, civil::date(2024, 6, 30)),
+        ("noleap", 2023, 181, civil::date(2023, 6, 30)),
+    ] {
+        {
+            let start = civil::date(year, 1, 1);
+            benchmark(c, format!("{NAME}/{label}/jiff"), |b| {
+                b.iter(|| {
+                    let got =
+                        bb(start).with().day_of_year(bb(day)).build().unwrap();
+                    assert_eq!(got, expected);
+                })
+            });
+        }
+        {
+            let expected = chrono::NaiveDate::convert_from(expected);
+            let (year, day) = (i32::from(year), day as u32);
+            benchmark(c, format!("{NAME}/{label}/chrono"), |b| {
+                b.iter(|| {
+                    let got =
+                        chrono::NaiveDate::from_yo_opt(bb(year), bb(day))
+                            .unwrap();
+                    assert_eq!(got, expected);
+                })
+            });
+        }
+        {
+            let expected = time::Date::convert_from(expected);
+            let (year, day) = (i32::from(year), day as u16);
+            benchmark(c, format!("{NAME}/{label}/time"), |b| {
+                b.iter(|| {
+                    let got = time::Date::from_ordinal_date(bb(year), bb(day))
+                        .unwrap();
+                    assert_eq!(got, expected);
+                })
+            });
+        }
+    }
+
+    // There's no `chrono` or `time` equivalent of this.
+    let start = civil::date(2024, 1, 1);
+    let expected = civil::date(2024, 6, 30);
+    benchmark(c, format!("{NAME}/noleap-api/jiff"), |b| {
+        b.iter(|| {
+            let got =
+                bb(start).with().day_of_year_no_leap(bb(181)).build().unwrap();
+            assert_eq!(got, expected);
         })
     });
 }
