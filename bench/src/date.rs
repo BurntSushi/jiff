@@ -15,6 +15,8 @@ pub(super) fn define(c: &mut Criterion) {
     in_leap_year(c);
     difference_days(c);
     weekday(c);
+    iso_week_date(c);
+    weeks_in_iso_week_year(c);
     nth_weekday_of_month(c);
     nth_weekday(c);
     tomorrow(c);
@@ -332,6 +334,87 @@ fn weekday(c: &mut Criterion) {
                 assert_eq!(got, expected);
             })
         });
+    }
+}
+
+/// Measures the timing for converting a civil date to an ISO 8601 week date.
+///
+/// This includes dates whose ISO 8601 week year differs from their Gregorian
+/// year, since those take a different path.
+fn iso_week_date(c: &mut Criterion) {
+    const NAME: &str = "date/iso_week_date";
+
+    for (label, date, (year, week, weekday)) in [
+        ("interior", civil::date(2024, 6, 30), (2024, 26, 7)),
+        ("prevyear", civil::date(2021, 1, 1), (2020, 53, 5)),
+        ("nextyear", civil::date(2024, 12, 31), (2025, 1, 2)),
+    ] {
+        let weekday = civil::Weekday::from_monday_one_offset(weekday).unwrap();
+        let weekday_zero = weekday.to_monday_zero_offset() as u8;
+        {
+            let expected =
+                civil::ISOWeekDate::new(year, week, weekday).unwrap();
+            benchmark(c, format!("{NAME}/{label}/jiff"), |b| {
+                b.iter(|| {
+                    assert_eq!(bb(date).iso_week_date(), expected);
+                })
+            });
+        }
+        {
+            let date = chrono::NaiveDate::convert_from(date);
+            let expected =
+                (i32::from(year), week as u32, u32::from(weekday_zero));
+            benchmark(c, format!("{NAME}/{label}/chrono"), |b| {
+                b.iter(|| {
+                    use chrono::Datelike;
+                    let date = bb(date);
+                    let got = date.iso_week();
+                    let weekday = date.weekday().num_days_from_monday();
+                    assert_eq!((got.year(), got.week(), weekday), expected);
+                })
+            });
+        }
+        {
+            let date = time::Date::convert_from(date);
+            let expected = (i32::from(year), week as u8, weekday_zero);
+            benchmark(c, format!("{NAME}/{label}/time"), |b| {
+                b.iter(|| {
+                    let (year, week, weekday) = bb(date).to_iso_week_date();
+                    assert_eq!(
+                        (year, week, weekday.number_days_from_monday()),
+                        expected,
+                    );
+                })
+            });
+        }
+    }
+}
+
+/// Measures the timing for finding the number of weeks in an ISO 8601 week
+/// year.
+fn weeks_in_iso_week_year(c: &mut Criterion) {
+    const NAME: &str = "date/weeks_in_iso_week_year";
+
+    for (label, year, expected) in [("long", 2026, 53), ("short", 2025, 52)] {
+        {
+            let date =
+                civil::ISOWeekDate::new(year, 1, civil::Weekday::Monday)
+                    .unwrap();
+            benchmark(c, format!("{NAME}/{label}/jiff"), |b| {
+                b.iter(|| {
+                    assert_eq!(bb(date).weeks_in_year(), expected);
+                })
+            });
+        }
+        {
+            let year = i32::from(year);
+            let expected = expected as u8;
+            benchmark(c, format!("{NAME}/{label}/time"), |b| {
+                b.iter(|| {
+                    assert_eq!(time::util::weeks_in_year(bb(year)), expected);
+                })
+            });
+        }
     }
 }
 
