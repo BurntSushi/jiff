@@ -220,12 +220,32 @@ pub const fn days_in_month(year: i16, month: i8) -> i8 {
 /// with 52 weeks.
 #[inline]
 pub const fn is_long_iso_week_year(year: i16) -> bool {
+    // A year is long when it ends on a Thursday, or when it's a leap year that
+    // ends on a Friday. Both weekdays and leap years repeat every 400 years
+    // (which is exactly 20,871 weeks), so long years do too. We precompute
+    // them for one cycle at compile time as a 400-bit set.
+    //
     // Inspired by: https://en.wikipedia.org/wiki/ISO_week_date#Weeks_per_year
-    let last =
-        unwrapr!(Date::new(year, 12, 31), "last day of year is always valid");
-    let weekday = last.weekday();
-    matches!(weekday, Weekday::Thursday)
-        || (last.in_leap_year() && matches!(weekday, Weekday::Friday))
+    const LONG_YEARS: [u64; 7] = {
+        let mut set = [0; 7];
+        let mut year = 0;
+        while year < 400 {
+            let last = date(year as i16, 12, 31);
+            let weekday = last.weekday();
+            if matches!(weekday, Weekday::Thursday)
+                || (last.in_leap_year() && matches!(weekday, Weekday::Friday))
+            {
+                set[year / 64] |= 1 << (year % 64);
+            }
+            year += 1;
+        }
+        set
+    };
+
+    // As in `Date::to_unix_epoch_day`, shift by whole cycles so that the year
+    // isn't negative.
+    let year = ((year as i32 + 400 * 82) as u32 % 400) as usize;
+    (LONG_YEARS[year / 64] >> (year % 64)) & 1 == 1
 }
 
 /// Returns the total number of weeks in the year of this ISO 8601 week
@@ -300,6 +320,24 @@ mod tests {
                 28,
                 "{y} should NOT be a leap year"
             );
+        }
+    }
+
+    #[test]
+    fn year_long_iso_week_all() {
+        // `p(y)` is the weekday of December 31 in year `y`, with Sunday as 0.
+        // A year is long when it ends on a Thursday, or when the previous year
+        // ends on a Wednesday (that is, when it *starts* on a Thursday).
+        //
+        // Ref: https://en.wikipedia.org/wiki/ISO_week_date#Weeks_per_year
+        fn p(y: i32) -> i32 {
+            (y + y.div_euclid(4) - y.div_euclid(100) + y.div_euclid(400))
+                .rem_euclid(7)
+        }
+        for y in i16::MIN..=i16::MAX {
+            let y32 = i32::from(y);
+            let expected = p(y32) == 4 || p(y32 - 1) == 3;
+            assert_eq!(is_long_iso_week_year(y), expected, "{y}");
         }
     }
 }
