@@ -11,6 +11,7 @@ pub(super) fn define(c: &mut Criterion) {
     add_years_months_days(c);
     day_of_year_get(c);
     days_in_month(c);
+    in_leap_year(c);
     difference_days(c);
     weekday(c);
     nth_weekday_of_month(c);
@@ -205,6 +206,40 @@ fn days_in_month(c: &mut Criterion) {
                 assert_eq!(bb(date).month().length(bb(date).year()), 28);
             })
         });
+    }
+}
+
+/// Measures the timing for `civil::Date::in_leap_year`.
+fn in_leap_year(c: &mut Criterion) {
+    const NAME: &str = "date/in_leap_year";
+
+    for (label, date, expected) in [
+        ("leap", civil::date(2024, 6, 30), true),
+        ("century", civil::date(2100, 6, 30), false),
+    ] {
+        {
+            benchmark(c, format!("{NAME}/{label}/jiff"), |b| {
+                b.iter(|| {
+                    assert_eq!(bb(date).in_leap_year(), expected);
+                })
+            });
+        }
+        {
+            let date = chrono::NaiveDate::convert_from(date);
+            benchmark(c, format!("{NAME}/{label}/chrono"), |b| {
+                b.iter(|| {
+                    assert_eq!(bb(date).leap_year(), expected);
+                })
+            });
+        }
+        {
+            let year = i32::from(date.year());
+            benchmark(c, format!("{NAME}/{label}/time"), |b| {
+                b.iter(|| {
+                    assert_eq!(time::util::is_leap_year(bb(year)), expected);
+                })
+            });
+        }
     }
 }
 
