@@ -517,47 +517,41 @@ impl Date {
     /// Converts this Gregorian date to an ISO 8601 week date.
     #[inline]
     pub const fn to_iso_week_date(self) -> ISOWeekDate {
-        let epoch_day = self.to_unix_epoch_day();
-        let mut year = self.year();
-        let mut epoch_day_year_start = iso_week_start_from_year(year);
-        if epoch_day.day() < epoch_day_year_start.day() {
-            // If our date comes before the first day of the ISO 8601 year,
-            // then it must be the case that our date falls at the end of the
-            // previous ISO 8601 year. This can happen for Gregorian dates
-            // Jan 1, 2 or 3.
-            //
-            // And this subtraction is OK because `year - 1` is only a problem
-            // when `year=-9999`. But we can't be here when `year=-9999` since
-            // that would imply an `epoch_day` that occurs before the first day
-            // of this date's Gregorian year. That would in turn imply a date
-            // before `-9999-01-01`, which is impossible.
-            year -= 1;
-            epoch_day_year_start = iso_week_start_from_year(year);
-        } else if self.month() == 12 && self.day() >= 29 && year < b::Year::MAX
-        {
-            // Otherwise, it's possible for dates at the end of the Gregorian
-            // calendar year to actually have an ISO 8601 week year following
-            // the Gregorian calendar year. This can occur for only Dec 29, 30
-            // or 31. For `year=9999`, we don't need to do this check because
-            // in that specific instance, the last day of `9999` corresponds to
-            // `9999-W52-5`. So it's not possible for the ISO 8601 week year to
-            // be `10000`.
-            let epoch_day_next_year_week_start =
-                iso_week_start_from_year(year + 1);
-            if epoch_day.day() >= epoch_day_next_year_week_start.day() {
-                epoch_day_year_start = epoch_day_next_year_week_start;
-                year += 1;
+        // Ref: https://en.wikipedia.org/wiki/ISO_week_date#Calculating_the_week_number_from_an_ordinal_date
+        let year = self.year();
+        let day_of_year = self.day_of_year();
+        let weekday = weekday_from_day_of_year(year, day_of_year);
+        let weekday_one = weekday.to_monday_one_offset() as i16;
+        // OK because this is always in the range `0..=53`.
+        let week = ((day_of_year - weekday_one + 10) / 7) as i8;
+        match week {
+            1..=52 => ISOWeekDate { year, week, weekday },
+            0 => {
+                // Our date falls in the last week of the previous ISO 8601
+                // year. This can happen for Gregorian dates Jan 1, 2 or 3.
+                //
+                // And this subtraction is OK because `year - 1` is only a
+                // problem when `year=-9999`. But `-9999-01-01` is a Monday,
+                // which means that every date in `-9999` is in an ISO 8601
+                // week of `-9999`.
+                let year = year - 1;
+                let week = civil::weeks_in_iso_week_year(year);
+                ISOWeekDate { year, week, weekday }
+            }
+            // That leaves week 53, which only long years have.
+            _ if civil::is_long_iso_week_year(year) => {
+                ISOWeekDate { year, week, weekday }
+            }
+            _ => {
+                // Our date falls in the first week of the next ISO 8601 year.
+                // This can happen for Gregorian dates Dec 29, 30 or 31.
+                //
+                // And this addition is OK because `9999-12-31` corresponds to
+                // `9999-W52-5`. So it's not possible for the ISO 8601 week
+                // year to be `10000`.
+                ISOWeekDate { year: year + 1, week: 1, weekday }
             }
         }
-
-        // OK because the biggest difference between epoch days here can be
-        // 370 (for a long year), and dividing that by 7 and adding 1 always
-        // fits into an `i8`.
-        let week =
-            (((epoch_day.day() - epoch_day_year_start.day()) / 7) + 1) as i8;
-        let weekday = epoch_day.weekday();
-
-        ISOWeekDate { year, week, weekday }
     }
 
     /// A convenience function for constructing a [`DateTime`] from this date
@@ -1330,6 +1324,34 @@ const fn iso_week_start_from_year(year: i16) -> UnixEpochDay {
     )
 }
 
+/// Returns the weekday of the given day of `year`.
+///
+/// When the day of the year is already known, this is cheaper than
+/// converting to a Unix epoch day.
+#[inline]
+const fn weekday_from_day_of_year(year: i16, day_of_year: i16) -> Weekday {
+    // December 31 of year `y` falls on weekday `y + y/4 - y/100 + y/400`,
+    // modulo 7, with Sunday as `0`: every year moves the weekday forward by
+    // one day (since `365 % 7 == 1`) and every leap year by one more. Adding
+    // `day_of_year` gives the weekday of that day in the following year.
+    //
+    // As in `Date::to_unix_epoch_day`, we shift by whole 400 year cycles
+    // (which are exactly 20,871 weeks) so that `y` isn't negative.
+    //
+    // Ref: https://en.wikipedia.org/wiki/ISO_week_date#Weeks_per_year
+    let y = (year as i32 - 1 + 400 * 82) as u32;
+    let days = y + y / 4 - y / 100 + y / 400 + day_of_year as u32;
+    // Adding 6 makes Monday `0` instead of Sunday. Then, as in
+    // `UnixEpochDay::weekday`, the top 3 bits of `days * M` are `days % 7`,
+    // and adding `1 << 29` adds 1 to give an offset where Monday is `1`.
+    const M: u32 = (1u64 << 32).div_ceil(7) as u32;
+    let offset = (days + 6).wrapping_mul(M).wrapping_add(1 << 29) >> 29;
+    unwrapr!(
+        Weekday::from_monday_one_offset(offset as i8),
+        "weekday must be in range 1..=7"
+    )
+}
+
 #[cfg(feature = "arbitrary")]
 impl<'a> arbitrary::Arbitrary<'a> for ISOWeekDate {
     fn arbitrary(
@@ -1995,6 +2017,64 @@ mod tests {
 
         assert!(date(9999, 12, 31).next_year().is_err());
         assert!(date(9999, 1, 1).next_year().is_err());
+    }
+
+    #[test]
+    fn weekday_from_day_of_year_all() {
+        for year in b::Year::MIN..=b::Year::MAX {
+            for month in b::Month::MIN..=b::Month::MAX {
+                for day in b::Day::MIN..=civil::days_in_month(year, month) {
+                    let d = date(year, month, day);
+                    assert_eq!(
+                        weekday_from_day_of_year(year, d.day_of_year()),
+                        d.weekday(),
+                        "{d:?}",
+                    );
+                }
+            }
+        }
+    }
+
+    // `date_to_week_date_and_back_again` can't catch every date that is put
+    // in the wrong ISO 8601 year: week 53 of a 52 week year and week 1 of the
+    // next year convert back to the same Gregorian date. So this checks every
+    // date against the definition: an ISO 8601 week belongs to the year of
+    // its Thursday, and is numbered by that Thursday's day of the year.
+    #[test]
+    fn to_iso_week_date_is_week_of_thursday() {
+        for year in b::Year::MIN..=b::Year::MAX {
+            for month in b::Month::MIN..=b::Month::MAX {
+                for day in b::Day::MIN..=civil::days_in_month(year, month) {
+                    let d = date(year, month, day);
+                    let weekday = d.weekday();
+                    let to_thursday =
+                        3 - i32::from(weekday.to_monday_zero_offset());
+                    let thursday = d
+                        .to_unix_epoch_day()
+                        .checked_add(to_thursday)
+                        .unwrap()
+                        .to_date();
+                    let week = ((thursday.day_of_year() - 1) / 7 + 1) as i8;
+                    let want = week_date(thursday.year(), week, weekday);
+                    assert_eq!(d.to_iso_week_date(), want, "{d:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn long_iso_week_years_have_53_weeks() {
+        for year in b::ISOYear::MIN..b::ISOYear::MAX {
+            let days = iso_week_start_from_year(year + 1)
+                - iso_week_start_from_year(year);
+            let weeks = days / 7;
+            assert!(weeks == 52 || weeks == 53, "{year}");
+            assert_eq!(
+                civil::is_long_iso_week_year(year),
+                weeks == 53,
+                "{year}"
+            );
+        }
     }
 
     #[test]
