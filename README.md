@@ -27,6 +27,31 @@ Dual-licensed under MIT or the [UNLICENSE](https://unlicense.org/).
 * [Platform support](https://docs.rs/jiff/latest/jiff/_documentation/platform/index.html)
 * [CHANGELOG](https://docs.rs/jiff/latest/jiff/_documentation/changelog/index.html)
 
+### Integration crates
+
+These crates connect Jiff to other libraries:
+
+* [`jiff-diesel`](https://crates.io/crates/jiff-diesel): wrapper types for
+storing and loading Jiff values with Diesel.
+* [`jiff-sqlx`](https://crates.io/crates/jiff-sqlx): wrapper types for encoding
+and decoding Jiff values with SQLx.
+* [`jiff-icu`](https://crates.io/crates/jiff-icu): conversions to and from
+ICU4X types, e.g., for localization or non-Gregorian calendars.
+
+These are optional dependencies of Jiff. They are usually enabled via Jiff's
+crate features instead of being depended on directly:
+
+* [`jiff-tzdb`](https://crates.io/crates/jiff-tzdb): a copy of the Time Zone
+Database to embed in your binary.
+* [`jiff-tzdb-platform`](https://crates.io/crates/jiff-tzdb-platform): enables
+`jiff-tzdb` only on platforms without a system copy, like Windows.
+* [`jiff-static`](https://crates.io/crates/jiff-static): procedural macros for
+building `TimeZone` values at compile time.
+
+See the [`crates` directory] for any crates added since this list was written.
+
+[`crates` directory]: https://github.com/BurntSushi/jiff/tree/master/crates
+
 ### Example
 
 Here is a quick example that shows how to parse a typical RFC 3339 instant,
