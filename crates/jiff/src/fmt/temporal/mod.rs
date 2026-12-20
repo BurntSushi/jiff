@@ -662,12 +662,7 @@ impl DateTimeParser {
         let input = input.as_ref();
         let parsed = self.p.parse_temporal_datetime(input)?;
         let dt = parsed.into_full()?;
-        let zoned = dt.to_zoned_datetime(
-            db,
-            self.offset_conflict,
-            self.disambiguation,
-        )?;
-        Ok(zoned)
+        dt.to_zoned_datetime(db, self.offset_conflict, self.disambiguation)
     }
 
     /// Parse a datetime string into a [`Timestamp`].
@@ -719,8 +714,7 @@ impl DateTimeParser {
         let input = input.as_ref();
         let parsed = self.p.parse_temporal_datetime(input)?;
         let dt = parsed.into_full()?;
-        let timestamp = dt.to_timestamp()?;
-        Ok(timestamp)
+        dt.to_timestamp()
     }
 
     /// Parse a civil datetime string into a [`civil::DateTime`].
@@ -837,8 +831,7 @@ impl DateTimeParser {
         let input = input.as_ref();
         let parsed = self.p.parse_temporal_datetime(input)?;
         let dt = parsed.into_full()?;
-        let date = dt.to_date()?;
-        Ok(date)
+        dt.to_date()
     }
 
     /// Parse a civil time string into a [`civil::Time`].
@@ -1116,8 +1109,7 @@ impl DateTimeParser {
     ) -> Result<Pieces<'i>, Error> {
         let input = input.as_ref();
         let parsed = self.p.parse_temporal_datetime(input)?.into_full()?;
-        let pieces = parsed.to_pieces()?;
-        Ok(pieces)
+        parsed.to_pieces()
     }
 
     /// Parses an ISO 8601 week date.
@@ -1132,8 +1124,7 @@ impl DateTimeParser {
         input: I,
     ) -> Result<ISOWeekDate, Error> {
         let input = input.as_ref();
-        let wd = self.p.parse_iso_week_date(input)?.into_full()?;
-        Ok(wd)
+        self.p.parse_iso_week_date(input)?.into_full()
     }
 }
 
