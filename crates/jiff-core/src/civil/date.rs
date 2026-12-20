@@ -14,7 +14,6 @@ use crate::{
 /// Gregorian calendar does not have a year `0`. Therefore, a `Date` with a
 /// year `0` is equivalent to the Gregorian `1 BCE` year.
 #[derive(Clone, Copy, Eq, Hash, PartialEq)]
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 // The field layout is ordered so that its 4 bytes match the in-memory
 // representation of `Date::ord_key`'s `i32` on both little-endian and
 // big-endian targets, while preserving `align_of::<Date>() == 2`.
@@ -24,7 +23,10 @@ pub struct Date {
     year: i16,
     #[cfg(target_endian = "big")]
     month: i8,
-    day: i8,
+    /// The low five bits store the day of the month (`1..=31`). Bit 5 is
+    /// set exactly for dates in February of a leap year. Bits 6 and 7 are
+    /// always zero.
+    encoded_day: i8,
     #[cfg(target_endian = "little")]
     month: i8,
     #[cfg(target_endian = "little")]
@@ -32,6 +34,10 @@ pub struct Date {
 }
 
 impl Date {
+    const LEAP_FEBRUARY_SHIFT: u32 = 5;
+    const LEAP_FEBRUARY: i8 = 1 << Date::LEAP_FEBRUARY_SHIFT;
+    const DAY_MASK: i8 = Date::LEAP_FEBRUARY - 1;
+
     /// The minimum allowed Gregorian date.
     ///
     /// This is guaranteed to be equivalent to [`UnixEpochDay::MIN`] when
@@ -202,7 +208,7 @@ impl Date {
     /// `1..=jiff_core::civil::days_in_month(date.year(), date.month())`.
     #[inline]
     pub const fn day(self) -> i8 {
-        self.day
+        self.encoded_day & Date::DAY_MASK
     }
 
     /// Returns the weekday corresponding to this date.
@@ -269,7 +275,12 @@ impl Date {
     /// depending on the year and the month: 28, 29, 30 or 31.
     #[inline]
     pub const fn days_in_month(self) -> i8 {
-        civil::days_in_month(self.year(), self.month())
+        let month = self.month();
+        if month == 2 {
+            28 + (self.encoded_day >> Date::LEAP_FEBRUARY_SHIFT)
+        } else {
+            civil::days_in_month(self.year(), month)
+        }
     }
 
     /// Returns the first date of the year that this date resides in.
@@ -312,7 +323,7 @@ impl Date {
             let day = civil::days_in_month(self.year(), month);
             return Ok(Date::from_components(self.year(), month, day));
         }
-        Ok(self.with_day(self.day() - 1))
+        Ok(Date::from_ord_key(self.ord_key() - 1))
     }
 
     /// Returns the day after this date.
@@ -325,10 +336,18 @@ impl Date {
                 let year = ctry!(self.next_year());
                 return Ok(Date::from_components(year, 1, 1));
             }
-            let month = self.month() + 1;
-            return Ok(Date::from_components(self.year(), month, 1));
+            // Keep the year, increment the month, and reset the day byte.
+            let key = (self.ord_key() & !0xFF) + 0x101;
+            if self.month() == 1 && self.in_leap_year() {
+                return Ok(Date::from_ord_key(
+                    key | Date::LEAP_FEBRUARY as i32,
+                ));
+            }
+            return Ok(Date::from_ord_key(key));
         }
-        Ok(self.with_day(self.day() + 1))
+        // The day is in the low byte and can increase here without carrying
+        // into the leap flag, month, or year.
+        Ok(Date::from_ord_key(self.ord_key() + 1))
     }
 
     /// Returns the `nth` weekday of the month represented by this date.
@@ -602,29 +621,48 @@ impl Date {
     /// Returns a key whose signed ordering is equivalent to lexicographic
     /// ordering on `(year, month, day)`.
     ///
-    /// Casting each component through its unsigned counterpart (`u16`/`u8` to
-    /// `u32`) zero-extends instead of sign-extending, which preserves order
-    /// since `month` (`1..=12`) and `day` (`1..=31`) are always positive and
-    /// `year` sits in the high 16 bits of the resulting `i32`. Combined with
-    /// the endian-ordered `#[repr(C)]` layout, this allows LLVM to coalesce
-    /// `ord_key` into a single 32-bit load and lower comparisons (including
-    /// inside `slice::sort_unstable`) to a single branchless integer
-    /// comparison.
+    /// The year occupies the high 16 bits, followed by one byte each for the
+    /// month and the encoded day. The leap flag adds 32 to every day in a
+    /// leap-year February, preserving the order within that month. Across
+    /// months, the month byte takes precedence over the entire day byte,
+    /// including the flag. Across years, the signed year takes precedence
+    /// over both bytes.
+    ///
+    /// The unsigned casts preserve each component's bits and zero-extend
+    /// them before packing. The endian-ordered `#[repr(C)]` layout lets LLVM
+    /// coalesce `ord_key` into a single 32-bit load and lower comparisons
+    /// (including inside `slice::sort_unstable`) to a single branchless
+    /// integer comparison.
     #[inline(always)]
     const fn ord_key(self) -> i32 {
         (((self.year as u16 as u32) << 16)
             | ((self.month as u8 as u32) << 8)
-            | (self.day as u8 as u32)) as i32
+            | (self.encoded_day as u8 as u32)) as i32
     }
 
     #[inline]
     const fn from_components(year: i16, month: i8, day: i8) -> Date {
-        Date { year, month, day }
+        let leap = month == 2 && civil::is_leap_year(year);
+        let encoded_day = day | ((leap as i8) << Date::LEAP_FEBRUARY_SHIFT);
+        Date { year, month, encoded_day }
     }
 
     #[inline]
     const fn with_day(self, day: i8) -> Date {
-        Date { day, ..self }
+        Date {
+            encoded_day: (self.encoded_day & Date::LEAP_FEBRUARY) | day,
+            ..self
+        }
+    }
+
+    // The key must encode a valid date with the correct leap February flag.
+    #[inline(always)]
+    const fn from_ord_key(key: i32) -> Date {
+        Date {
+            year: (key >> 16) as i16,
+            month: (key >> 8) as i8,
+            encoded_day: key as i8,
+        }
     }
 }
 
@@ -639,6 +677,19 @@ impl PartialOrd for Date {
     #[inline]
     fn partial_cmp(&self, other: &Date) -> Option<core::cmp::Ordering> {
         Some(self.cmp(other))
+    }
+}
+
+#[cfg(feature = "defmt")]
+impl defmt::Format for Date {
+    fn format(&self, fmt: defmt::Formatter) {
+        defmt::write!(
+            fmt,
+            "Date {{ year: {=i16}, month: {=i8}, day: {=i8} }}",
+            self.year(),
+            self.month(),
+            self.day(),
+        );
     }
 }
 
@@ -1881,6 +1932,20 @@ mod tests {
         assert_eq!(date(9999, 12, 30).tomorrow(), Ok(date(9999, 12, 31)));
 
         assert!(date(9999, 12, 31).tomorrow().is_err());
+    }
+
+    #[test]
+    fn february_month_boundaries() {
+        for year in b::Year::MIN..=b::Year::MAX {
+            let days = civil::days_in_month(year, 2);
+            let first = date(year, 2, 1);
+            let last = date(year, 2, days);
+            assert_eq!(first.days_in_month(), days);
+            assert_eq!(date(year, 1, 31).tomorrow(), Ok(first));
+            assert_eq!(date(year, 3, 1).yesterday(), Ok(last));
+            assert_eq!(first.last_of_month(), last);
+            assert_eq!(last.first_of_month(), first);
+        }
     }
 
     #[test]
