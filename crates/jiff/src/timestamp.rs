@@ -2193,13 +2193,15 @@ impl Timestamp {
     /// This will format to an RFC 3339 compatible string with an offset.
     ///
     /// This will never use either `Z` (for Zulu time) or `-00:00` as an
-    /// offset. This is because Zulu time (and `-00:00`) mean "the time in UTC
-    /// is known, but the offset to local time is unknown." Since this routine
-    /// accepts an explicit offset, the offset is known. For example,
-    /// `Offset::UTC` will be formatted as `+00:00`.
+    /// offset. This is because [Zulu time (and `-00:00`) mean "the time in UTC
+    /// is known, but the offset to local time is unknown."][rfc9557-update]
+    /// Since this routine accepts an explicit offset, the offset is known. For
+    /// example, `Offset::UTC` will be formatted as `+00:00`.
     ///
     /// To format an RFC 3339 string in Zulu time, use the default
     /// [`std::fmt::Display`] trait implementation on `Timestamp`.
+    ///
+    /// [rfc9557-update]: https://www.rfc-editor.org/info/rfc9557/#section-2.2
     ///
     /// # Example
     ///
