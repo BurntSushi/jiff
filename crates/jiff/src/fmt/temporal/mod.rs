@@ -778,8 +778,8 @@ impl DateTimeParser {
         let input = input.as_ref();
         let parsed = self.p.parse_temporal_datetime(input)?;
         let dt = parsed.into_full()?;
-        let datetime = dt.to_datetime()?;
-        Ok(datetime)
+        // Returning the result directly lets the compiler avoid repacking it.
+        dt.to_datetime()
     }
 
     /// Parse a civil date string into a [`civil::Date`].
