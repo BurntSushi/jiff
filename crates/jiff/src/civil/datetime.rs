@@ -213,7 +213,9 @@ use crate::{
 /// ```
 ///
 /// See [`DateTime::round`] for more details.
-#[derive(Clone, Copy, Eq, Hash, PartialEq, PartialOrd, Ord)]
+// The ordering compares the same date and time values that `Hash` uses.
+#[allow(clippy::derived_hash_with_manual_eq)]
+#[derive(Clone, Copy, Eq, Hash, PartialOrd, Ord)]
 #[cfg_attr(feature = "arbitrary", derive(arbitrary::Arbitrary))]
 pub struct DateTime {
     date: Date,
@@ -2507,6 +2509,16 @@ impl Default for DateTime {
     #[inline]
     fn default() -> DateTime {
         DateTime::ZERO
+    }
+}
+
+// Comparing through `Ord` reuses the packed keys for `Date` and `Time`.
+// LLVM can fold the equality test into a 32-bit date comparison and a
+// 64-bit time comparison. Derived equality compares the individual fields.
+impl PartialEq for DateTime {
+    #[inline]
+    fn eq(&self, other: &DateTime) -> bool {
+        self.cmp(other).is_eq()
     }
 }
 
