@@ -74,7 +74,7 @@ impl Date {
     /// then such reliance would be unsound.
     #[inline]
     pub const unsafe fn new_unchecked(year: i16, month: i8, day: i8) -> Date {
-        Date { year, month, day }
+        Date::from_components(year, month, day)
     }
     */
 
@@ -100,7 +100,7 @@ impl Date {
         } else if day > 28 && day > civil::days_in_month(year, month) {
             rbail!(b::SpecialBoundsError::DateInvalidDay { year, month });
         }
-        Ok(Date { year, month, day })
+        Ok(Date::from_components(year, month, day))
     }
 
     /// Like `Date::new`, but constrains the day value to the last day of
@@ -124,7 +124,7 @@ impl Date {
         } else {
             day
         };
-        Ok(Date { year, month, day })
+        Ok(Date::from_components(year, month, day))
     }
 
     /// Returns the date corresponding to the day of the given year. The day
@@ -140,7 +140,7 @@ impl Date {
     ) -> Result<Date, RangeError> {
         let year = rtry!(b::Year::checkc(year as i64));
         let day = rtry!(b::DayOfYear::checkc(day as i64));
-        let start = Date { year, month: 1, day: 1 }.to_unix_epoch_day();
+        let start = Date::from_components(year, 1, 1).to_unix_epoch_day();
         let end = match start.checked_add(day as i32 - 1) {
             Ok(end) => end.to_date(),
             // This can only happen when `year=9999` and `day=366`.
@@ -253,13 +253,13 @@ impl Date {
     /// Returns the first date of the month for this date.
     #[inline]
     pub const fn first_of_month(self) -> Date {
-        Date { day: 1, ..self }
+        self.with_day(1)
     }
 
     /// Returns the last date of the month for this date.
     #[inline]
     pub const fn last_of_month(self) -> Date {
-        Date { day: self.days_in_month(), ..self }
+        self.with_day(self.days_in_month())
     }
 
     /// Returns the total number of days in the the month in which this date
@@ -275,13 +275,13 @@ impl Date {
     /// Returns the first date of the year that this date resides in.
     #[inline]
     pub const fn first_of_year(self) -> Date {
-        Date { month: 1, day: 1, ..self }
+        Date::from_components(self.year(), 1, 1)
     }
 
     /// Returns the last date of the year that this date resides in.
     #[inline]
     pub const fn last_of_year(self) -> Date {
-        Date { month: 12, day: 31, ..self }
+        Date::from_components(self.year(), 12, 31)
     }
 
     /// Returns the number of days in the year for this date.
@@ -306,13 +306,13 @@ impl Date {
         if self.day() == 1 {
             if self.month() == 1 {
                 let year = ctry!(self.prev_year());
-                return Ok(Date { year, month: 12, day: 31 });
+                return Ok(Date::from_components(year, 12, 31));
             }
             let month = self.month() - 1;
             let day = civil::days_in_month(self.year(), month);
-            return Ok(Date { month, day, ..self });
+            return Ok(Date::from_components(self.year(), month, day));
         }
-        Ok(Date { day: self.day() - 1, ..self })
+        Ok(self.with_day(self.day() - 1))
     }
 
     /// Returns the day after this date.
@@ -323,12 +323,12 @@ impl Date {
         if self.day() >= 28 && self.day() == self.days_in_month() {
             if self.month() == 12 {
                 let year = ctry!(self.next_year());
-                return Ok(Date { year, month: 1, day: 1 });
+                return Ok(Date::from_components(year, 1, 1));
             }
             let month = self.month() + 1;
-            return Ok(Date { month, day: 1, ..self });
+            return Ok(Date::from_components(self.year(), month, 1));
         }
-        Ok(Date { day: self.day() + 1, ..self })
+        Ok(self.with_day(self.day() + 1))
     }
 
     /// Returns the `nth` weekday of the month represented by this date.
@@ -505,9 +505,9 @@ impl Date {
         const K: u32 = 719468 + 146097 * s;
         const L: u32 = 400 * s;
 
-        let year = self.year as u32;
-        let month = self.month as u32;
-        let day = self.day as u32;
+        let year = self.year() as u32;
+        let month = self.month() as u32;
+        let day = self.day() as u32;
 
         let J = month <= 2;
         let Y = year.wrapping_add(L).wrapping_sub(J as u32);
@@ -615,6 +615,16 @@ impl Date {
         (((self.year as u16 as u32) << 16)
             | ((self.month as u8 as u32) << 8)
             | (self.day as u8 as u32)) as i32
+    }
+
+    #[inline]
+    const fn from_components(year: i16, month: i8, day: i8) -> Date {
+        Date { year, month, day }
+    }
+
+    #[inline]
+    const fn with_day(self, day: i8) -> Date {
+        Date { day, ..self }
     }
 }
 
@@ -953,7 +963,7 @@ impl UnixEpochDay {
         let year = Y.wrapping_sub(L).wrapping_add(J as u32) as i16;
         let month = (if J { M - 12 } else { M }) as i8;
         let day = (D + 1) as i8;
-        Date { year, month, day }
+        Date::from_components(year, month, day)
     }
 }
 
@@ -1355,7 +1365,7 @@ const fn iso_week_start_from_year(year: i16) -> UnixEpochDay {
     // Thursday of that week falls. Therefore, Jan 4 is *always* in the first
     // week of any ISO week year.
     let epoch_day_in_first_week =
-        Date { year, month: 1, day: 4 }.to_unix_epoch_day();
+        Date::from_components(year, 1, 4).to_unix_epoch_day();
     // The start of the first week is a Monday, so find the number of days
     // since Monday from a date that we know is in the first ISO week of
     // `year`.
