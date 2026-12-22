@@ -318,6 +318,7 @@ use crate::{
 /// ```
 ///
 /// See [`ZonedDateTime::round`] for more details.
+#[doc(alias = "OffsetDateTime")]
 #[derive(Clone)]
 pub struct ZonedDateTime {
     inner: ZonedDateTimeInner,

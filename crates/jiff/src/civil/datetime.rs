@@ -213,6 +213,10 @@ use crate::{
 /// ```
 ///
 /// See [`DateTime::round`] for more details.
+#[doc(alias = "NaiveDateTime")]
+#[doc(alias = "LocalDateTime")]
+#[doc(alias = "PlainDateTime")]
+#[doc(alias = "PrimitiveDateTime")]
 #[derive(Clone, Copy, Eq)]
 #[cfg_attr(feature = "arbitrary", derive(arbitrary::Arbitrary))]
 // Keep the eight-byte time first so a copy and a subsequent equality
