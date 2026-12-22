@@ -322,6 +322,8 @@ const DAYS_PER_CIVIL_WEEK: i64 = 7;
 /// then all such units are uniform and so you'll always get the same results
 /// as with a `Span`. And using a `SignedDuration` can sometimes be simpler
 /// or faster.
+#[doc(alias = "Duration")]
+#[doc(alias = "TimeDelta")]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct SignedDuration {
     secs: i64,

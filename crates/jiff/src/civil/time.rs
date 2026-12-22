@@ -218,6 +218,9 @@ use crate::{
 /// ```
 ///
 /// See [`Time::round`] for more details.
+#[doc(alias = "NaiveTime")]
+#[doc(alias = "LocalTime")]
+#[doc(alias = "PlainTime")]
 #[derive(Clone, Copy, Eq, Hash, PartialEq, PartialOrd, Ord)]
 #[cfg_attr(feature = "arbitrary", derive(arbitrary::Arbitrary))]
 pub struct Time {

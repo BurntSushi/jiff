@@ -167,6 +167,9 @@ use crate::{
 /// please participate in the [issue tracking its support][add-date-rounding].
 ///
 /// [add-date-rounding]: https://github.com/BurntSushi/jiff/issues/1
+#[doc(alias = "NaiveDate")]
+#[doc(alias = "LocalDate")]
+#[doc(alias = "PlainDate")]
 #[derive(Clone, Copy, Eq, Hash, PartialEq, PartialOrd, Ord)]
 #[cfg_attr(feature = "arbitrary", derive(arbitrary::Arbitrary))]
 pub struct Date {

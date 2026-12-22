@@ -703,6 +703,8 @@ pub(crate) use span_eq;
 ///
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+#[doc(alias = "Duration")]
+#[doc(alias = "Period")]
 #[derive(Clone, Copy, Default)]
 pub struct Span {
     years_months_weeks: u64,
