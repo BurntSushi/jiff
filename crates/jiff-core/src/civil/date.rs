@@ -1,3 +1,5 @@
+use core::num::NonZero;
+
 use crate::{
     bounds::{self as b, RangeError},
     civil::{self, DateTime, Weekday},
@@ -24,9 +26,12 @@ pub struct Date {
     #[cfg(target_endian = "big")]
     month: i8,
     /// The low five bits store the day of the month (`1..=31`). Bit 5 is
-    /// set exactly for dates in February of a leap year. Bits 6 and 7 are
-    /// always zero.
-    encoded_day: i8,
+    /// always zero. Bit 6 is always set so zero can encode `None` for
+    /// `Option<Date>`. Bit 7 is set for dates in February of a leap year.
+    ///
+    /// The leap flag sits above the presence bit so `days_in_month` can
+    /// shift right by seven to get the `0` or `1` to add to 28.
+    encoded_day: NonZero<u8>,
     #[cfg(target_endian = "little")]
     month: i8,
     #[cfg(target_endian = "little")]
@@ -34,9 +39,10 @@ pub struct Date {
 }
 
 impl Date {
-    const LEAP_FEBRUARY_SHIFT: u32 = 5;
-    const LEAP_FEBRUARY: i8 = 1 << Date::LEAP_FEBRUARY_SHIFT;
-    const DAY_MASK: i8 = Date::LEAP_FEBRUARY - 1;
+    const LEAP_FEBRUARY_SHIFT: u32 = 7;
+    const LEAP_FEBRUARY: u8 = 1 << Date::LEAP_FEBRUARY_SHIFT;
+    const DAY_MASK: u8 = 0b1_1111;
+    const DAY_PRESENT: u8 = 1 << 6;
 
     /// The minimum allowed Gregorian date.
     ///
@@ -208,7 +214,7 @@ impl Date {
     /// `1..=jiff_core::civil::days_in_month(date.year(), date.month())`.
     #[inline]
     pub const fn day(self) -> i8 {
-        self.encoded_day & Date::DAY_MASK
+        (self.encoded_day.get() & Date::DAY_MASK) as i8
     }
 
     /// Returns the weekday corresponding to this date.
@@ -277,7 +283,7 @@ impl Date {
     pub const fn days_in_month(self) -> i8 {
         let month = self.month();
         if month == 2 {
-            28 + (self.encoded_day >> Date::LEAP_FEBRUARY_SHIFT)
+            28 + (self.encoded_day.get() >> Date::LEAP_FEBRUARY_SHIFT) as i8
         } else {
             civil::days_in_month(self.year(), month)
         }
@@ -622,11 +628,11 @@ impl Date {
     /// ordering on `(year, month, day)`.
     ///
     /// The year occupies the high 16 bits, followed by one byte each for the
-    /// month and the encoded day. The leap flag adds 32 to every day in a
-    /// leap-year February, preserving the order within that month. Across
-    /// months, the month byte takes precedence over the entire day byte,
-    /// including the flag. Across years, the signed year takes precedence
-    /// over both bytes.
+    /// month and the encoded day. The presence bit adds 64 to every day.
+    /// The leap flag adds 128 to every day in a leap-year February,
+    /// preserving the order within that month. Across months, the month
+    /// byte takes precedence over the entire day byte. Across years, the
+    /// signed year takes precedence over both bytes.
     ///
     /// The unsigned casts preserve each component's bits and zero-extend
     /// them before packing. The endian-ordered `#[repr(C)]` layout lets LLVM
@@ -637,32 +643,41 @@ impl Date {
     const fn ord_key(self) -> i32 {
         (((self.year as u16 as u32) << 16)
             | ((self.month as u8 as u32) << 8)
-            | (self.encoded_day as u8 as u32)) as i32
+            | (self.encoded_day.get() as u32)) as i32
     }
 
     #[inline]
     const fn from_components(year: i16, month: i8, day: i8) -> Date {
         let leap = month == 2 && civil::is_leap_year(year);
-        let encoded_day = day | ((leap as i8) << Date::LEAP_FEBRUARY_SHIFT);
+        let bits = (day as u8) | ((leap as u8) << Date::LEAP_FEBRUARY_SHIFT);
+        let encoded_day = Date::encode_day(bits);
         Date { year, month, encoded_day }
     }
 
     #[inline]
     const fn with_day(self, day: i8) -> Date {
         Date {
-            encoded_day: (self.encoded_day & Date::LEAP_FEBRUARY) | day,
+            encoded_day: Date::encode_day(
+                (self.encoded_day.get() & Date::LEAP_FEBRUARY) | (day as u8),
+            ),
             ..self
         }
     }
 
-    // The key must encode a valid date with the correct leap February flag.
+    // The key must contain a valid date and its leap February flag. Inserting
+    // the presence bit here also handles keys constructed at month boundaries.
     #[inline(always)]
     const fn from_ord_key(key: i32) -> Date {
         Date {
             year: (key >> 16) as i16,
             month: (key >> 8) as i8,
-            encoded_day: key as i8,
+            encoded_day: Date::encode_day(key as u8),
         }
+    }
+
+    #[inline]
+    const fn encode_day(bits: u8) -> NonZero<u8> {
+        NonZero::new(bits | Date::DAY_PRESENT).unwrap()
     }
 }
 

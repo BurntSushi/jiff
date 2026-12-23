@@ -9,6 +9,30 @@ mod procmacro;
 mod strtime;
 mod tc39_262;
 
+#[test]
+fn datetime_option_layout() {
+    use core::mem::{align_of, size_of};
+
+    use jiff::{
+        ZonedDateTime,
+        civil::{Date, DateTime},
+    };
+
+    fn check<T>() {
+        let name = core::any::type_name::<T>();
+        assert_eq!(size_of::<Option<T>>(), size_of::<T>(), "size of {name}");
+        assert_eq!(
+            align_of::<Option<T>>(),
+            align_of::<T>(),
+            "alignment of {name}",
+        );
+    }
+
+    check::<Date>();
+    check::<DateTime>();
+    check::<ZonedDateTime>();
+}
+
 /// The simplest possible logger that logs to stderr.
 ///
 /// This logger does no filtering. Instead, it relies on the `log` crates
