@@ -213,13 +213,15 @@ use crate::{
 /// ```
 ///
 /// See [`DateTime::round`] for more details.
-// The ordering compares the same date and time values that `Hash` uses.
-#[allow(clippy::derived_hash_with_manual_eq)]
-#[derive(Clone, Copy, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Copy, Eq)]
 #[cfg_attr(feature = "arbitrary", derive(arbitrary::Arbitrary))]
+// Keep the eight-byte time first so a copy and a subsequent equality
+// check can store and load it as one word. With the date first, that load
+// can overlap two separate stores.
+#[repr(C)]
 pub struct DateTime {
-    date: Date,
     time: Time,
+    date: Date,
 }
 
 impl DateTime {
@@ -2509,6 +2511,30 @@ impl Default for DateTime {
     #[inline]
     fn default() -> DateTime {
         DateTime::ZERO
+    }
+}
+
+// Compare and hash the date first to match chronological order and the
+// original hash order.
+impl Ord for DateTime {
+    #[inline]
+    fn cmp(&self, other: &DateTime) -> core::cmp::Ordering {
+        self.date.cmp(&other.date).then_with(|| self.time.cmp(&other.time))
+    }
+}
+
+impl PartialOrd for DateTime {
+    #[inline]
+    fn partial_cmp(&self, other: &DateTime) -> Option<core::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl core::hash::Hash for DateTime {
+    #[inline]
+    fn hash<H: core::hash::Hasher>(&self, state: &mut H) {
+        core::hash::Hash::hash(&self.date, state);
+        core::hash::Hash::hash(&self.time, state);
     }
 }
 
