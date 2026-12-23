@@ -1,3 +1,5 @@
+use core::num::NonZero;
+
 use crate::{
     bounds::{self as b, RangeError},
     civil::{self, DateTime},
@@ -34,19 +36,21 @@ pub struct Time {
     hour: EncodedHour,
 }
 
+// The low byte holds the hour. Setting the high byte to one gives
+// `Option<Time>` the all-zero hour field as a niche.
 #[derive(Clone, Copy, Eq, Hash, PartialEq)]
 #[repr(transparent)]
-struct EncodedHour(i16);
+struct EncodedHour(NonZero<u16>);
 
 impl EncodedHour {
     #[inline]
     const fn new(hour: i8) -> EncodedHour {
-        EncodedHour(hour as i16)
+        EncodedHour(NonZero::new(0x100 | hour as u8 as u16).unwrap())
     }
 
     #[inline]
     const fn get(self) -> i8 {
-        self.0 as i8
+        self.0.get() as i8
     }
 }
 
@@ -259,14 +263,14 @@ impl Time {
     /// Returns a key whose unsigned ordering is equivalent to lexicographic
     /// ordering on `(hour, minute, second, subsec_nanosecond)`.
     ///
+    /// The high byte of the encoded hour is constant across all times.
     /// All components are non-negative, so zero-extending through unsigned
-    /// types preserves order and avoids sign-extension. Combined with the
-    /// padding-free, endian-ordered `#[repr(C)]` layout, this allows LLVM to
-    /// lower `ord_key` to a single 64-bit load and comparisons to a single
-    /// branchless integer comparison.
+    /// types preserves order. The padding-free, endian-ordered `#[repr(C)]`
+    /// layout lets LLVM lower `ord_key` to a single 64-bit load and
+    /// comparisons to a single branchless integer comparison.
     #[inline(always)]
     const fn ord_key(self) -> u64 {
-        ((self.hour.0 as u16 as u64) << 48)
+        ((self.hour.0.get() as u64) << 48)
             | ((self.minute as u8 as u64) << 40)
             | ((self.second as u8 as u64) << 32)
             | (self.subsec_nanosecond as u32 as u64)

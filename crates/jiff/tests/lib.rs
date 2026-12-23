@@ -15,7 +15,7 @@ fn datetime_option_layout() {
 
     use jiff::{
         ZonedDateTime,
-        civil::{Date, DateTime},
+        civil::{Date, DateTime, Time},
     };
 
     fn check<T>() {
@@ -29,6 +29,7 @@ fn datetime_option_layout() {
     }
 
     check::<Date>();
+    check::<Time>();
     check::<DateTime>();
     check::<ZonedDateTime>();
 }
