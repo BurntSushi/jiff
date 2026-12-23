@@ -13,14 +13,14 @@ use crate::{
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 // The field layout is ordered so that its 8 bytes match the in-memory
 // representation of `Time::ord_key`'s `u64` on both little-endian and
-// big-endian targets. Storing `hour` as `i16` fills the 1 byte of trailing
+// big-endian targets. Storing `hour` as `EncodedHour` fills the trailing
 // padding so there are no uninitialized bytes, keeping `size_of == 8` and
 // `align_of == 4` while allowing LLVM to coalesce loads into a single
 // 64-bit load.
 #[repr(C)]
 pub struct Time {
     #[cfg(target_endian = "big")]
-    hour: i16,
+    hour: EncodedHour,
     #[cfg(target_endian = "big")]
     minute: i8,
     #[cfg(target_endian = "big")]
@@ -31,21 +31,48 @@ pub struct Time {
     #[cfg(target_endian = "little")]
     minute: i8,
     #[cfg(target_endian = "little")]
-    hour: i16,
+    hour: EncodedHour,
+}
+
+#[derive(Clone, Copy, Eq, Hash, PartialEq)]
+#[repr(transparent)]
+struct EncodedHour(i16);
+
+impl EncodedHour {
+    #[inline]
+    const fn new(hour: i8) -> EncodedHour {
+        EncodedHour(hour as i16)
+    }
+
+    #[inline]
+    const fn get(self) -> i8 {
+        self.0 as i8
+    }
+}
+
+#[cfg(feature = "defmt")]
+impl defmt::Format for EncodedHour {
+    fn format(&self, fmt: defmt::Formatter) {
+        defmt::write!(fmt, "{=i16}", self.get() as i16);
+    }
 }
 
 impl Time {
     /// The minimum allowed civil time.
     ///
     /// This corresponds to midnight.
-    pub const MIN: Time =
-        Time { hour: 0, minute: 0, second: 0, subsec_nanosecond: 0 };
+    pub const MIN: Time = Time {
+        hour: EncodedHour::new(0),
+        minute: 0,
+        second: 0,
+        subsec_nanosecond: 0,
+    };
 
     /// The maximum allowed civil time.
     ///
     /// This corresponds to the last nanosecond in a civil day.
     pub const MAX: Time = Time {
-        hour: 23,
+        hour: EncodedHour::new(23),
         minute: 59,
         second: 59,
         subsec_nanosecond: 999_999_999,
@@ -67,7 +94,12 @@ impl Time {
         let second = rtry!(b::Second::checkc(second as i64));
         let subsec_nanosecond =
             rtry!(b::SubsecNanosecond::checkc(subsec_nanosecond as i64));
-        Ok(Time { hour: hour as i16, minute, second, subsec_nanosecond })
+        Ok(Time {
+            hour: EncodedHour::new(hour),
+            minute,
+            second,
+            subsec_nanosecond,
+        })
     }
 
     /// Returns the hour component of this civil time.
@@ -76,7 +108,7 @@ impl Time {
     /// [`Hour`](crate::bounds::Hour).
     #[inline]
     pub const fn hour(self) -> i8 {
-        self.hour as i8
+        self.hour.get()
     }
 
     /// Returns the minute component of this civil time.
@@ -234,7 +266,7 @@ impl Time {
     /// branchless integer comparison.
     #[inline(always)]
     const fn ord_key(self) -> u64 {
-        ((self.hour as u16 as u64) << 48)
+        ((self.hour.0 as u16 as u64) << 48)
             | ((self.minute as u8 as u64) << 40)
             | ((self.second as u8 as u64) << 32)
             | (self.subsec_nanosecond as u32 as u64)
@@ -423,7 +455,7 @@ impl TimeSecond {
         let tmin: u32 = (secs / 60) as u32;
 
         Time {
-            hour: hour as i16,
+            hour: EncodedHour::new(hour as i8),
             minute: ((tmin + 4 * hour) % 64) as i8,
             second: ((secs + 4 * tmin) % 64) as i8,
             subsec_nanosecond: 0,
