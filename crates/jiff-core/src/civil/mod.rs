@@ -172,9 +172,25 @@ pub const fn time(
 /// A leap year is a year with 366 days. Non-leap years have 365 days.
 #[inline]
 pub const fn is_leap_year(year: i16) -> bool {
-    // From: https://github.com/BurntSushi/jiff/pull/23
-    let d = if year % 25 != 0 { 4 } else { 16 };
-    (year % d) == 0
+    // This is Falk Hüffner's leap year check. Multiplying by `MUL` spreads
+    // whether the year is divisible by 4, 100 and 16 into separate bit fields,
+    // which `MASK` and `CUTOFF` then test all at once. (Divisible by 100 and
+    // 16 is the same as divisible by 400.)
+    //
+    // The check is only correct for years in `0..=102_499`. So we first shift
+    // the year by a whole number of 400 year cycles, which doesn't change
+    // whether it's a leap year, to make every `i16` non-negative. (This is the
+    // same shift as in `Date::to_unix_epoch_day`.)
+    //
+    // Ref: https://hueffner.de/falk/blog/a-leap-year-check-in-three-instructions.html
+    // Ref: https://www.benjoffe.com/fast-leap-year
+    const BIAS: i32 = 400 * 82;
+    const MUL: u32 = 1_073_750_999;
+    const MASK: u32 = 3_221_352_463;
+    const CUTOFF: u32 = 126_976;
+
+    let year = (year as i32 + BIAS) as u32;
+    (year.wrapping_mul(MUL) & MASK) <= CUTOFF
 }
 
 /// Return the number of days in the given year.
@@ -238,6 +254,15 @@ mod tests {
         }
         for &y in NOT_LEAPS {
             assert!(!is_leap_year(y), "{y} should NOT be a leap year");
+        }
+    }
+
+    #[test]
+    fn year_leap_all() {
+        for y in i16::MIN..=i16::MAX {
+            let y32 = i32::from(y);
+            let expected = y32 % 4 == 0 && (y32 % 100 != 0 || y32 % 400 == 0);
+            assert_eq!(is_leap_year(y), expected, "{y}");
         }
     }
 
