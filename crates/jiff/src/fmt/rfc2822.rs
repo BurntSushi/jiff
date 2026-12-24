@@ -380,7 +380,11 @@ impl DateTimeParser {
         let Parsed { value: (dt, offset), input } =
             self.parse_datetime_offset(input)?;
         let ts = offset.to_timestamp(dt)?;
-        let zdt = ts.to_zoned_datetime(TimeZone::fixed(offset));
+        // We already have the civil datetime and offset, and with a fixed
+        // offset time zone they are exactly what `ZonedDateTime::new` would
+        // re-derive from `ts`. So skip that work.
+        let zdt =
+            ZonedDateTime::from_parts(ts, dt, offset, TimeZone::fixed(offset));
         Ok(Parsed { value: zdt, input })
     }
 
