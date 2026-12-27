@@ -4307,6 +4307,93 @@ mod tests {
         assert_eq!(transitions, last4);
     }
 
+    // Regression test for https://github.com/BurntSushi/jiff/issues/810.
+    #[test]
+    fn tzif_preceding_posix_cutoff() {
+        let db = crate::tz::db();
+        if db.is_definitively_empty() {
+            return;
+        }
+        for (name, cutoff, previous, next) in [
+            (
+                "America/Indiana/Winamac",
+                "2007-03-11T08Z",
+                "2006-10-29T07Z",
+                "2007-11-04T06Z",
+            ),
+            (
+                "America/Metlakatla",
+                "2019-01-20T10Z",
+                "2018-11-04T10Z",
+                "2019-03-10T11Z",
+            ),
+            (
+                "America/Ciudad_Juarez",
+                "2022-11-30T06Z",
+                "2022-10-30T08Z",
+                "2023-03-12T09Z",
+            ),
+        ] {
+            let tz = db.get(name).unwrap();
+            let cutoff: Timestamp = cutoff.parse().unwrap();
+            let previous: Timestamp = previous.parse().unwrap();
+            let next: Timestamp = next.parse().unwrap();
+            let nanosecond = crate::SignedDuration::from_nanos(1);
+            assert_eq!(
+                tz.following(cutoff - nanosecond).next().unwrap().timestamp(),
+                cutoff,
+                "{name}",
+            );
+            assert_eq!(
+                tz.preceding(cutoff + nanosecond).next().unwrap().timestamp(),
+                cutoff,
+                "{name}",
+            );
+            assert_eq!(
+                tz.preceding(cutoff).next().unwrap().timestamp(),
+                previous,
+                "{name}",
+            );
+            assert_eq!(
+                tz.following(cutoff).next().unwrap().timestamp(),
+                next,
+                "{name}",
+            );
+            assert_eq!(
+                tz.preceding(next + nanosecond).next().unwrap().timestamp(),
+                next,
+                "{name}",
+            );
+        }
+    }
+
+    #[test]
+    fn tzif_civil_time_at_posix_cutoff() {
+        let db = crate::tz::db();
+        if db.is_definitively_empty() {
+            return;
+        }
+        let tz = db.get("America/Nuuk").unwrap();
+        let dt = date(2023, 10, 28).at(23, 0, 0, 0);
+        let ambiguous = tz.to_ambiguous_timestamp(dt);
+        assert_eq!(ambiguous.offset(), unambiguous(-2));
+        let ts = ambiguous.compatible().unwrap();
+        assert_eq!(ts, "2023-10-29T01Z".parse::<Timestamp>().unwrap());
+        assert_eq!(tz.to_datetime(ts), dt);
+
+        // The first real gap and fold after the cutoff still apply.
+        let dt = date(2024, 3, 30).at(23, 0, 0, 0);
+        assert_eq!(
+            tz.to_ambiguous_timestamp(dt).offset(),
+            AmbiguousOffset::Gap { before: offset(-2), after: offset(-1) },
+        );
+        let dt = date(2024, 10, 26).at(23, 0, 0, 0);
+        assert_eq!(
+            tz.to_ambiguous_timestamp(dt).offset(),
+            AmbiguousOffset::Fold { before: offset(-1), after: offset(-2) },
+        );
+    }
+
     /// This tests that `TimeZone::following` stops after the last time zone
     /// transition when there is no POSIX TZ string to defer to.
     #[cfg(feature = "alloc")]

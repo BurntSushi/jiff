@@ -165,5 +165,6 @@ TRANSITIONS
   0152:  2036-10-04T16:00:00Z     unix=2106748800     wall=2036-10-05T02:00:00      gap-until(2036-10-05T03:00:00)  type=1  +11        AEDT  dst
   0153:  2037-04-04T16:00:00Z     unix=2122473600     wall=2037-04-05T02:00:00     fold-until(2037-04-05T03:00:00)  type=2  +10        AEST  
   0154:  2037-10-03T16:00:00Z     unix=2138198400     wall=2037-10-04T02:00:00      gap-until(2037-10-04T03:00:00)  type=1  +11        AEDT  dst
+  0155:  2038-04-03T16:00:00Z     unix=2153923200     wall=2038-04-04T02:00:00     fold-until(2038-04-04T03:00:00)  type=2  +10        AEST  
 POSIX TIME ZONE STRING
   AEST-10AEDT,M10.1.0,M4.1.0/3
