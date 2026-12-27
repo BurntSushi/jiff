@@ -4,7 +4,7 @@ use criterion::Criterion;
 use jiff::{
     civil,
     tz::{Offset, TimeZone},
-    Timestamp, ToSpan,
+    Timestamp, ToSpan, Unit,
 };
 
 use crate::{benchmark, convert::ConvertFrom};
@@ -15,6 +15,7 @@ pub(super) fn define(c: &mut Criterion) {
     fixed_offset_add_time(c);
     fixed_offset_to_civil_datetime(c);
     fixed_offset_to_timestamp(c);
+    until_days(c);
 }
 
 /// Measures adding calendar units to a datetime in an IANA time zone.
@@ -74,6 +75,33 @@ fn add_calendar(c: &mut Criterion) {
             })
         });
     }
+}
+
+/// Measures the number of days between two datetimes in the same IANA time
+/// zone.
+///
+/// This requires that both time zones are equal.
+fn until_days(c: &mut Criterion) {
+    const NAME: &str = "zoned/until_days";
+
+    let tz = TimeZone::get("America/New_York").unwrap();
+    let start = civil::date(2024, 6, 30)
+        .at(9, 46, 0, 0)
+        .to_zoned_datetime(tz.clone())
+        .unwrap();
+    let end = civil::date(2024, 7, 14)
+        .at(17, 30, 0, 0)
+        .to_zoned_datetime(tz)
+        .unwrap();
+    let expected = 14.days().hours(7).minutes(44).fieldwise();
+    benchmark(c, format!("{NAME}/jiff"), |b| {
+        b.iter(|| {
+            assert_eq!(
+                bb(&start).until((Unit::Day, bb(&end))).unwrap(),
+                expected
+            );
+        })
+    });
 }
 
 /// Measures the time that `ZonedDateTime::default()` takes.

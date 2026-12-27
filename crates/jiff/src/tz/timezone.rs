@@ -2850,6 +2850,12 @@ mod repr {
                     .or_else(|| tzif.name())
             }
 
+            // Clones share the same pointer, tag included, so there is nothing
+            // left to compare. This is the common case for zoned datetimes
+            // built from the same `TimeZone`.
+            if self.ptr == other.ptr {
+                return true;
+            }
             if self.tag() != other.tag() {
                 return false;
             }
