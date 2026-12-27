@@ -3651,17 +3651,13 @@ impl DateTimeRound {
         // time increments must divide evenly into the corresponding maximal
         // value, and a `day` increment is limited to `1`. So even starting
         // with the last nanosecond in a civil day, we cannot round past 1 day.
-        //
-        // OK because `days <= 1` (see above comment) and
-        // `dt.date().day()` can never exceed `31`. So the result always fits
-        // into an `i64`.
-        let days_len = (i64::from(dt.date().day()) - 1) + days;
-        let start = dt.date().first_of_month();
-        // Adding the day carry could overflow if we started at, e.g.,
-        // `DateTime::MAX`.
-        let date = start
-            .checked_add(Span::new().days(days_len))
-            .context(E::FailedAddDays)?;
+        debug_assert!(days == 0 || days == 1);
+        let date = if days == 0 {
+            dt.date()
+        } else {
+            // This can overflow if we started at, e.g., `DateTime::MAX`.
+            dt.date().tomorrow().context(E::FailedAddDays)?
+        };
         Ok(DateTime::from_parts(date, time))
     }
 

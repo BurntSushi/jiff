@@ -2,9 +2,8 @@ use std::hint::black_box as bb;
 
 use criterion::Criterion;
 use jiff::{
-    civil,
+    Timestamp, ToSpan, Unit, civil,
     tz::{Offset, TimeZone},
-    Timestamp, ToSpan, Unit,
 };
 
 use crate::{benchmark, convert::ConvertFrom};
@@ -15,6 +14,7 @@ pub(super) fn define(c: &mut Criterion) {
     fixed_offset_add_time(c);
     fixed_offset_to_civil_datetime(c);
     fixed_offset_to_timestamp(c);
+    round_minute(c);
     until_days(c);
 }
 
@@ -75,6 +75,25 @@ fn add_calendar(c: &mut Criterion) {
             })
         });
     }
+}
+
+/// Measures rounding a datetime in an IANA time zone to the nearest minute.
+fn round_minute(c: &mut Criterion) {
+    const NAME: &str = "zoned/round_minute";
+
+    let zdt = civil::date(2024, 6, 30)
+        .at(9, 46, 31, 0)
+        .in_tz("America/New_York")
+        .unwrap();
+    let expected = civil::date(2024, 6, 30)
+        .at(9, 47, 0, 0)
+        .in_tz("America/New_York")
+        .unwrap();
+    benchmark(c, format!("{NAME}/jiff"), |b| {
+        b.iter(|| {
+            assert_eq!(bb(&zdt).round(Unit::Minute).unwrap(), expected);
+        })
+    });
 }
 
 /// Measures the number of days between two datetimes in the same IANA time
