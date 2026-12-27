@@ -610,7 +610,12 @@ impl<'config, 'fmt, 'tm, 'writer, 'buffer, 'data, 'write>
     fn fmt_timestamp(&self) -> Result<ItemInteger, Error> {
         let timestamp =
             self.tm.to_timestamp().map_err(|_| FE::RequiresInstant)?;
-        Ok(ItemInteger::new(b' ', 0, timestamp.as_second()))
+        // Round down, since `%f` is always a positive offset from `%s`.
+        let mut second = timestamp.as_second();
+        if timestamp.subsec_nanosecond() < 0 {
+            second -= 1;
+        }
+        Ok(ItemInteger::new(b' ', 0, second))
     }
 
     /// %f
@@ -1627,6 +1632,16 @@ mod tests {
 
         let ts = "2025-01-20T13:09-05[America/New_York]".parse().unwrap();
         insta::assert_snapshot!(f("%s", ts), @"1737396540");
+
+        let ts = Timestamp::from_millisecond(1_735_300_000_500).unwrap();
+        insta::assert_snapshot!(f("%s", ts), @"1735300000");
+        insta::assert_snapshot!(f("%s%.3f", ts), @"1735300000.500");
+        let ts = Timestamp::from_millisecond(-500).unwrap();
+        insta::assert_snapshot!(f("%s%.3f", ts), @"-1.500");
+        let ts = Timestamp::from_millisecond(-1_250).unwrap();
+        insta::assert_snapshot!(f("%s%.3f", ts), @"-2.750");
+        let ts = Timestamp::from_millisecond(-2_000).unwrap();
+        insta::assert_snapshot!(f("%s%.3f", ts), @"-2.000");
     }
 
     #[test]
