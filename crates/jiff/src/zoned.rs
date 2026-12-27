@@ -4990,6 +4990,15 @@ impl ZonedDateTimeRound {
             zdt.offset(),
             zdt.time_zone().clone(),
         )?;
+        // An unambiguous offset from `PreferOffset` is always valid for `end`.
+        // So like in `DateTime::to_zoned_datetime`, we can skip looking it up
+        // again from the timestamp.
+        if let AmbiguousOffset::Unambiguous { offset } = amb.offset() {
+            if let Ok(ts) = offset.to_timestamp(end) {
+                let tz = amb.time_zone().clone();
+                return Ok(ZonedDateTime::from_parts(ts, end, offset, tz));
+            }
+        }
         amb.compatible()
     }
 
