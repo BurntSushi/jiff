@@ -249,5 +249,6 @@ TRANSITIONS
   0234:  2036-11-02T06:00:27Z     unix=2109218427     wall=2036-11-02T01:00:27     fold-until(2036-11-02T02:00:27)  type=2  -05        EST  
   0235:  2037-03-08T07:00:27Z     unix=2120108427     wall=2037-03-08T02:00:27      gap-until(2037-03-08T03:00:27)  type=1  -04        EDT  dst
   0236:  2037-11-01T06:00:27Z     unix=2140668027     wall=2037-11-01T01:00:27     fold-until(2037-11-01T02:00:27)  type=2  -05        EST  
+  0237:  2038-03-14T07:00:00Z     unix=2152162800     wall=2038-03-14T02:00:00      gap-until(2038-03-14T03:00:00)  type=1  -04        EDT  dst
 POSIX TIME ZONE STRING
   EST5EDT,M3.2.0,M11.1.0

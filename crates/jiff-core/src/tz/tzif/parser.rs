@@ -84,11 +84,11 @@ impl ParsedTimeZone {
         } else {
             ParsedTimeZone::parse64(header32, rest)?
         };
-        tzif.fatten();
+        tzif.verify_posix_time_zone_consistency()?;
+        tzif.fatten()?;
         // This should come after fattening because fattening may add new
         // transitions and we want to add civil datetimes to those too.
         tzif.add_civil_datetimes_to_transitions();
-        tzif.verify_posix_time_zone_consistency()?;
 
         // Compute the checksum using the portion of the TZif bytes actually
         // consumed. TZif data may contain superfluous bytes after the parsed
@@ -527,17 +527,36 @@ impl ParsedTimeZone {
         }
     }
 
-    /// Fatten up this TZif data with additional transitions from the POSIX
-    /// time zone footer.
-    fn fatten(&mut self) {
-        // We only fatten up TZif data when requested.
-        if !cfg!(feature = "tz-fat") {
-            return;
+    /// Merge the first footer transition after the last explicit transition.
+    /// Additional transitions are merged when `tz-fat` is enabled.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if adding a footer transition would exceed the
+    /// capacity of the local time type or abbreviation table.
+    fn fatten(&mut self) -> Result<(), ParseError> {
+        if !cfg!(feature = "tz-fat") && self.transitions.timestamps.len() == 1
+        {
+            // With only the dummy transition, the footer applies everywhere.
+            return Ok(());
         }
         let Some(posix_tz) = self.fixed.posix_tz.clone() else {
-            return;
+            return Ok(());
         };
-        let Some(&last) = self.transitions.timestamps.last() else { return };
+        let Some(&last) = self.transitions.timestamps.last() else {
+            return Ok(());
+        };
+        // The footer agrees with the last explicit transition's time type
+        // but can describe a different history. For example, in slim TZif
+        // data for America/Indiana/Winamac, EDT starts at 2007-03-11 08:00
+        // UTC. The footer projects it at 07:00 UTC. Merging only later
+        // transitions keeps the explicit transition at 08:00 UTC.
+        //
+        // Similarly, Nuuk was two hours behind UTC immediately before and
+        // after its last explicit transition at 2023-10-29 01:00 UTC. The
+        // footer would project a rollback from UTC−01 to UTC−02 there.
+        // Keeping the explicit entry lets civil lookup see that 23:00 local
+        // on October 28 occurred once.
         let mut i = 0;
         let mut next = last;
         loop {
@@ -548,38 +567,59 @@ impl ParsedTimeZone {
                      doing too much work",
                     max = FATTEN_MAX_TRANSITIONS,
                 );
-                return;
+                return Ok(());
             }
             i += 1;
-            next = match self.fatten_add_transition(&posix_tz, next) {
+            next = match self.fatten_add_transition(&posix_tz, next, i == 1)? {
                 None => break,
                 Some(next) => next,
             };
+            if !cfg!(feature = "tz-fat") {
+                break;
+            }
         }
+        Ok(())
     }
 
     fn fatten_add_transition(
         &mut self,
         posix_tz: &posix::TimeZone,
         prev: Timestamp,
-    ) -> Option<Timestamp> {
-        let prev = crate::Timestamp::from_second(prev.as_second()).ok()?;
-        let trans = posix_tz.next_transition(prev)?;
-        if trans.timestamp().to_datetime(Offset::UTC).date().year()
-            >= FATTEN_UP_TO_YEAR
+        first: bool,
+    ) -> Result<Option<Timestamp>, ParseError> {
+        let Some(trans) =
+            posix_tz.next_transition(prev.to_standard_timestamp())
+        else {
+            // A fixed footer such as São Paulo's agrees with the last
+            // stored time type and can still be used. A footer with DST
+            // rules but no later representable transition can project a
+            // false fold at the cutoff. Drop it so that lookups use the
+            // last stored time type for the rest of the range. We also
+            // ensure there are more than 1 time zone transition, since
+            // the first transition is always a dummy transition.
+            if posix_tz.dst.is_some() && self.transitions.timestamps.len() > 1
+            {
+                self.fixed.posix_tz = None;
+            }
+            return Ok(None);
+        };
+        let timestamp = trans.timestamp();
+        if !first
+            && timestamp.to_datetime(Offset::UTC).date().year()
+                >= FATTEN_UP_TO_YEAR
         {
-            return None;
+            return Ok(None);
         }
-        let type_index = self.find_or_create_local_time_type(
-            trans.offset(),
-            trans.abbreviation().as_ref(),
-            trans.dst(),
-        )?;
-        self.transitions.add_with_type_index(
-            Timestamp::new(trans.timestamp()),
-            type_index,
-        );
-        Some(Timestamp::new(trans.timestamp()))
+        let type_index = self
+            .find_or_create_local_time_type(
+                trans.offset(),
+                trans.abbreviation().as_ref(),
+                trans.dst(),
+            )
+            .ok_or(ParseErrorKind::PosixTransitionCapacity)?;
+        let timestamp = Timestamp::new(timestamp);
+        self.transitions.add_with_type_index(timestamp, type_index);
+        Ok(Some(timestamp))
     }
 
     fn find_or_create_local_time_type(
@@ -616,9 +656,8 @@ impl ParsedTimeZone {
     /// `None`. This is not possible for designations in a RFC 9636 TZif file,
     /// since their offsets are always a single byte big. However, it is
     /// theoretically possible for this to return `None` on conforming data
-    /// when fattening is enabled. In which case, it's possible for new local
-    /// time types to be added beyond the maximum. But this would require its
-    /// POSIX time zone to use a local time type not found in the file already.
+    /// when merging a footer transition that uses a local time type not
+    /// already in the file.
     fn find_or_create_designation(&mut self, needle: &str) -> Option<u8> {
         if let Some(i) =
             self.fixed.designations.iter().position(|abbrev| abbrev == needle)
@@ -820,6 +859,7 @@ enum ParseErrorKind {
     InconsistentPosixTimeZone(InconsistentPosixTimeZoneError),
     Indicator(IndicatorError),
     LocalTimeType(LocalTimeTypeError),
+    PosixTransitionCapacity,
     SplitAt(SplitAtError),
     TimeZoneDesignator(TimeZoneDesignatorError),
     TransitionType(TransitionTypeError),
@@ -862,6 +902,9 @@ impl core::fmt::Display for ParseError {
                 f.write_str("failed to parse local time types: ")?;
                 err.fmt(f)
             }
+            PosixTransitionCapacity => f.write_str(
+                "cannot merge TZif footer transition: no room for its local time type",
+            ),
             SplitAt(ref err) => err.fmt(f),
             TimeZoneDesignator(ref err) => {
                 f.write_str("failed to parse time zone designators: ")?;
@@ -1286,15 +1329,20 @@ mod tests {
         bytes.extend_from_slice(&n.to_be_bytes());
     }
 
-    fn push_header(bytes: &mut Vec<u8>, version: u8) {
+    fn push_header(
+        bytes: &mut Vec<u8>,
+        version: u8,
+        timecnt: u32,
+        typecnt: u32,
+    ) {
         bytes.extend_from_slice(b"TZif");
         bytes.push(version);
         bytes.extend_from_slice(&[0; 15]);
         push_u32(bytes, 0); // tzh_ttisutcnt
         push_u32(bytes, 0); // tzh_ttisstdcnt
         push_u32(bytes, 0); // tzh_leapcnt
-        push_u32(bytes, 0); // tzh_timecnt
-        push_u32(bytes, 1); // tzh_typecnt
+        push_u32(bytes, timecnt);
+        push_u32(bytes, typecnt);
         push_u32(bytes, 4); // tzh_charcnt
     }
 
@@ -1307,16 +1355,16 @@ mod tests {
 
     fn minimal_v1() -> Vec<u8> {
         let mut bytes = vec![];
-        push_header(&mut bytes, 0);
+        push_header(&mut bytes, 0, 0, 1);
         push_utc_type_and_designation(&mut bytes);
         bytes
     }
 
     fn minimal_v2(footer: &[u8]) -> Vec<u8> {
         let mut bytes = vec![];
-        push_header(&mut bytes, b'2');
+        push_header(&mut bytes, b'2', 0, 1);
         push_utc_type_and_designation(&mut bytes);
-        push_header(&mut bytes, b'2');
+        push_header(&mut bytes, b'2', 0, 1);
         push_utc_type_and_designation(&mut bytes);
         bytes.push(b'\n');
         bytes.extend_from_slice(footer);
@@ -1352,5 +1400,45 @@ mod tests {
         let tzif = TimeZone::parse(&bytes).unwrap();
         let expected = if cfg!(feature = "tz-fat") { 302 } else { 1 };
         assert_eq!(tzif.transitions.timestamps.len(), expected);
+    }
+
+    fn v2_with_est_transition(second: i64, typecnt: u32) -> Vec<u8> {
+        let mut bytes = vec![];
+        push_header(&mut bytes, b'2', 0, 1);
+        push_utc_type_and_designation(&mut bytes);
+        push_header(&mut bytes, b'2', 1, typecnt);
+        bytes.extend_from_slice(&second.to_be_bytes());
+        bytes.push(0); // The transition uses the first EST time type.
+        for _ in 0..typecnt {
+            bytes.extend_from_slice(&(-18_000i32).to_be_bytes());
+            bytes.extend_from_slice(&[0, 0]); // isdst, designation index
+        }
+        bytes.extend_from_slice(b"EST\0\nEST5EDT,M3.2.0,M11.1.0\n");
+        bytes
+    }
+
+    #[test]
+    fn parse_v2_footer_with_full_type_table() {
+        let bytes = v2_with_est_transition(0, 256);
+        // The first footer transition requires a new time type for EDT.
+        let err = TimeZone::parse(&bytes).unwrap_err();
+        assert_eq!(err.kind, ParseErrorKind::PosixTransitionCapacity);
+    }
+
+    #[test]
+    fn parse_v2_footer_with_no_later_representable_transition() {
+        // The explicit entry keeps EST at the instant where the footer
+        // projects a fold. The footer's next transition is in year 10000.
+        let last = crate::civil::date(9999, 11, 7)
+            .at(6, 0, 0, 0)
+            .to_timestamp(Offset::UTC)
+            .unwrap();
+        let bytes = v2_with_est_transition(last.as_second(), 1);
+        let tzif = TimeZone::parse(&bytes).unwrap();
+        let dt = last.to_datetime(crate::tz::offset(-5));
+        assert_eq!(
+            tzif.to_ambiguous_timestamp(dt).unambiguous().unwrap(),
+            last
+        );
     }
 }

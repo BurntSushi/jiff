@@ -92,7 +92,14 @@ pub struct TimeZone {
     /// A POSIX time zone used for determining time zone transitions after the
     /// last transition in some TZif data.
     ///
-    /// This is technically optional, but is usually present.
+    /// The footer is optional in the source TZif data. A footer with DST rules
+    /// may also be omitted when it has no representable transitions after the
+    /// last stored transition.
+    ///
+    /// For example, if the last stored transition is in November 9999 and the
+    /// footer schedules the next transition for March 10000, that transition
+    /// is outside Jiff's timestamp range. The last stored time type applies
+    /// for the rest of the supported range.
     pub posix_tz: Option<posix::TimeZone>,
     /// The local time types in this TZif data.
     ///
