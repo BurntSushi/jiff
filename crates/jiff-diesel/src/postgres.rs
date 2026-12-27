@@ -133,10 +133,63 @@ impl FromSql<sql_types::Interval, Pg> for Span {
     fn from_sql(bytes: PgValue<'_>) -> deserialize::Result<Span> {
         let interval: PgInterval =
             FromSql::<sql_types::Interval, Pg>::from_sql(bytes)?;
-        let span = jiff::Span::new()
-            .try_months(interval.months)?
-            .try_days(interval.days)?
-            .try_microseconds(interval.microseconds)?;
-        Ok(span.to_diesel())
+        interval_to_span(interval.months, interval.days, interval.microseconds)
+            .map(jiff::Span::to_diesel)
+    }
+}
+
+/// Converts the fields of a PostgreSQL interval to a span.
+///
+/// Each field of an interval has its own sign, but a span only has one. The
+/// setters on a span apply the sign of a negative value to all units, so mixed
+/// signs need to be rejected here or else the result is a different duration.
+fn interval_to_span(
+    months: i32,
+    days: i32,
+    microseconds: i64,
+) -> deserialize::Result<jiff::Span> {
+    let any_negative = months < 0 || days < 0 || microseconds < 0;
+    let any_positive = months > 0 || days > 0 || microseconds > 0;
+    if any_negative && any_positive {
+        return Err(format!(
+            "PostgreSQL interval with mixed signs cannot be converted to a \
+             Jiff span (months: {months}, days: {days}, \
+             microseconds: {microseconds})",
+        )
+        .into());
+    }
+    Ok(jiff::Span::new()
+        .try_months(months)?
+        .try_days(days)?
+        .try_microseconds(microseconds)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn interval_same_sign() {
+        let span = interval_to_span(1, 2, 3).unwrap();
+        assert_eq!(
+            span.fieldwise(),
+            jiff::Span::new().months(1).days(2).microseconds(3),
+        );
+        let span = interval_to_span(-1, 0, -3).unwrap();
+        assert_eq!(
+            span.fieldwise(),
+            jiff::Span::new().months(-1).microseconds(-3),
+        );
+        let span = interval_to_span(0, 0, 0).unwrap();
+        assert_eq!(span.fieldwise(), jiff::Span::new());
+    }
+
+    #[test]
+    fn interval_mixed_sign() {
+        // '1 day -1 hour'
+        assert!(interval_to_span(0, 1, -3_600_000_000).is_err());
+        // '1 month -1 day'
+        assert!(interval_to_span(1, -1, 0).is_err());
+        assert!(interval_to_span(-1, 0, 1).is_err());
     }
 }
