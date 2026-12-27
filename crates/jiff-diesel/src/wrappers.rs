@@ -216,6 +216,9 @@ impl From<Time> for jiff::civil::Time {
 /// `Span` into a PostgreSQL interval requires a relative datetime.
 /// Therefore, users wanting to store a `Span` will need to explicitly use a
 /// [`diesel::pg::data_types::PgInterval`] at least at encoding time.
+///
+/// Decoding returns an error for an interval with mixed signs, such as
+/// `1 day -1 hour`, since all units in a `Span` share one sign.
 #[derive(Clone, Copy, Debug, diesel::deserialize::FromSqlRow)]
 pub struct Span(jiff::Span);
 
