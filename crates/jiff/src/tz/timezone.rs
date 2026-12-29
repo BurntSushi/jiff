@@ -1447,10 +1447,10 @@ impl TimeZone {
     /// time transitions. APIs like this enable callers to explore those
     /// transitions.
     ///
-    /// A time zone transition refers to a specific point in time when the
-    /// offset from UTC for a particular geographical region changes. This
-    /// is usually a result of daylight saving time, but it can also occur
-    /// when a geographic region changes its permanent offset from UTC.
+    /// The iterator includes transitions that leave the offset from UTC
+    /// unchanged. For example, a transition might change only the time zone
+    /// abbreviation or daylight saving time status. See [`TimeZoneTransition`]
+    /// for an example of how to find only transitions that change the offset.
     ///
     /// The iterator returned is not guaranteed to yield any elements. For
     /// example, this occurs with a fixed offset time zone. Logically, it
@@ -1552,10 +1552,10 @@ impl TimeZone {
     /// time transitions. APIs like this enable callers to explore those
     /// transitions.
     ///
-    /// A time zone transition refers to a specific point in time when the
-    /// offset from UTC for a particular geographical region changes. This
-    /// is usually a result of daylight saving time, but it can also occur
-    /// when a geographic region changes its permanent offset from UTC.
+    /// The iterator includes transitions that leave the offset from UTC
+    /// unchanged. For example, a transition might change only the time zone
+    /// abbreviation or daylight saving time status. See [`TimeZoneTransition`]
+    /// for an example of how to find only transitions that change the offset.
     ///
     /// The iterator returned is not guaranteed to yield any elements. For
     /// example, this occurs with a fixed offset time zone. Logically, it
@@ -1810,13 +1810,15 @@ impl<'a> arbitrary::Arbitrary<'a> for TimeZone {
     }
 }
 
-/// A representation a single time zone transition.
+/// A single time zone transition.
 ///
-/// A time zone transition is an instant in time the marks the beginning of
-/// a change in the offset from UTC that civil time is computed from in a
-/// particular time zone. For example, when daylight saving time comes into
-/// effect (or goes away). Another example is when a geographic region changes
-/// its permanent offset from UTC.
+/// A transition specifies the [offset](TimeZoneTransition::offset),
+/// [abbreviation](TimeZoneTransition::abbreviation) and
+/// [daylight saving time status](TimeZoneTransition::dst) that apply from
+/// its [timestamp](TimeZoneTransition::timestamp) until the next transition.
+/// Most transitions change the offset from UTC, usually because of daylight
+/// saving time. Jiff also reports transitions in the underlying time zone
+/// data that leave the offset unchanged.
 ///
 /// This is a low level type that you generally shouldn't need. It's useful in
 /// cases where you need to know something about the specific instants at which
@@ -1829,7 +1831,36 @@ impl<'a> arbitrary::Arbitrary<'a> for TimeZone {
 /// [`TimeZoneFollowingTransitions`]. The iterators are created by
 /// [`TimeZone::preceding`] and [`TimeZone::following`], respectively.
 ///
-/// # Example
+/// # Example: finding changes in the UTC offset
+///
+/// In October 1968, London switched from daylight saving time to standard
+/// time but kept the same offset of `+01`. To find the previous change in
+/// offset, compare each transition's offset with the offset one nanosecond
+/// before it. The same technique works with [`TimeZone::following`].
+///
+/// ```
+/// use jiff::{SignedDuration, Timestamp, tz::{Dst, TimeZone, offset}};
+///
+/// let tz = TimeZone::get("Europe/London")?;
+/// let ns = SignedDuration::from_nanos(1);
+/// let trans = tz.preceding(Timestamp::UNIX_EPOCH).next().unwrap();
+/// assert_eq!(trans.timestamp(), "1968-10-26T23:00Z".parse()?);
+/// let before = tz.to_offset_info(trans.timestamp() - ns);
+/// assert_eq!(before.dst(), Dst::Yes);
+/// assert_eq!(trans.dst(), Dst::No);
+/// assert_eq!(before.offset(), offset(1));
+/// assert_eq!(trans.offset(), offset(1));
+///
+/// let prev = tz
+///     .preceding(Timestamp::UNIX_EPOCH)
+///     .find(|t| tz.to_offset(t.timestamp() - ns) != t.offset())
+///     .unwrap();
+/// assert_eq!(prev.timestamp(), "1968-02-18T02:00Z".parse()?);
+///
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+///
+/// # Example: finding the distinct local times of transitions
 ///
 /// This shows a somewhat silly example that finds all of the unique civil
 /// (or "clock" or "local") times at which a time zone transition has occurred
