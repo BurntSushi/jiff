@@ -187,7 +187,7 @@ strings, the strings are matched without regard to ASCII case.
 | `%R` | `23:30` | Equivalent to `%H:%M`. |
 | `%r` | `8:30:00 AM` | The 12-hour clock time via [`Custom`]. Supported when formatting only. |
 | `%S` | `59` | The second. Zero padded. |
-| `%s` | `1737396540` | A Unix timestamp, in seconds. |
+| `%s` | `1737396540` | A Unix timestamp, in seconds. Rounded down when formatting. Use `%s%.f` to include fractional seconds. |
 | `%T` | `23:30:59` | Equivalent to `%H:%M:%S`. |
 | `%t` | `\t` | Formats as a tab character. Parses arbitrary whitespace. |
 | `%U` | `03` | Week number. Week 1 is the first week starting with a Sunday. Zero padded. |

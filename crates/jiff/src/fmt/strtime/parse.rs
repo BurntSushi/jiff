@@ -21,6 +21,19 @@ pub(super) struct Parser<'f, 'i, 't> {
 
 impl<'f, 'i, 't> Parser<'f, 'i, 't> {
     pub(super) fn parse(&mut self) -> Result<(), Error> {
+        self.parse_format()?;
+        // Apply the fraction to `%s` once, after expanding any composite
+        // directives. If we parsed `%S`, the fraction belongs to it instead.
+        if self.tm.second.is_some() {
+            return Ok(());
+        }
+        if let (Some(ts), Some(subsec)) = (self.tm.timestamp, self.tm.subsec) {
+            self.tm.timestamp = Some(Timestamp::new(ts.as_second(), subsec)?);
+        }
+        Ok(())
+    }
+
+    fn parse_format(&mut self) -> Result<(), Error> {
         let failc =
             |directive, colons| E::DirectiveFailure { directive, colons };
         let fail = |directive| failc(directive, 0);
@@ -248,7 +261,7 @@ impl<'f, 'i, 't> Parser<'f, 'i, 't> {
     /// Parses `%D`, which is equivalent to `%m/%d/%y`.
     fn parse_american_date(&mut self) -> Result<(), Error> {
         let mut p = Parser { fmt: b"%m/%d/%y", inp: self.inp, tm: self.tm };
-        p.parse()?;
+        p.parse_format()?;
         self.inp = p.inp;
         self.bump_fmt();
         Ok(())
@@ -276,7 +289,7 @@ impl<'f, 'i, 't> Parser<'f, 'i, 't> {
     /// Parses `%T`, which is equivalent to `%H:%M:%S`.
     fn parse_clock_secs(&mut self) -> Result<(), Error> {
         let mut p = Parser { fmt: b"%H:%M:%S", inp: self.inp, tm: self.tm };
-        p.parse()?;
+        p.parse_format()?;
         self.inp = p.inp;
         self.bump_fmt();
         Ok(())
@@ -285,7 +298,7 @@ impl<'f, 'i, 't> Parser<'f, 'i, 't> {
     /// Parses `%R`, which is equivalent to `%H:%M`.
     fn parse_clock_nosecs(&mut self) -> Result<(), Error> {
         let mut p = Parser { fmt: b"%H:%M", inp: self.inp, tm: self.tm };
-        p.parse()?;
+        p.parse_format()?;
         self.inp = p.inp;
         self.bump_fmt();
         Ok(())
@@ -351,7 +364,7 @@ impl<'f, 'i, 't> Parser<'f, 'i, 't> {
     /// Parses `%F`, which is equivalent to `%Y-%m-%d`.
     fn parse_iso_date(&mut self) -> Result<(), Error> {
         let mut p = Parser { fmt: b"%Y-%m-%d", inp: self.inp, tm: self.tm };
-        p.parse()?;
+        p.parse_format()?;
         self.inp = p.inp;
         self.bump_fmt();
         Ok(())
@@ -1120,6 +1133,53 @@ mod tests {
         insta::assert_debug_snapshot!(
             p("%h %d, %Y %H:%M:%S %:z %:Q", "Apr 1, 2022 20:46:15 -08:00 -04:00"),
             @"2022-04-01T20:46:15-04:00[-04:00]",
+        );
+    }
+
+    #[test]
+    fn ok_parse_timestamp_fractional() {
+        let p = |fmt: &str, input: &str| {
+            BrokenDownTime::parse_mono(fmt.as_bytes(), input.as_bytes())
+                .unwrap()
+                .to_timestamp()
+                .unwrap()
+        };
+
+        insta::assert_debug_snapshot!(
+            p("%s%.f", "1735300000.5"),
+            @"2024-12-27T11:46:40.5Z",
+        );
+        // Parsing the expansion of `%F` shouldn't add the fraction twice.
+        insta::assert_debug_snapshot!(
+            p("%s%.f %F", "1735300000.5 2024-12-27"),
+            @"2024-12-27T11:46:40.5Z",
+        );
+        insta::assert_debug_snapshot!(
+            p("%s%.f", "1735300000"),
+            @"2024-12-27T11:46:40Z",
+        );
+        insta::assert_debug_snapshot!(
+            p("%s.%N", "1735300000.123456789"),
+            @"2024-12-27T11:46:40.123456789Z",
+        );
+        // The fraction belongs to `%S` here.
+        insta::assert_debug_snapshot!(
+            p("%s %H:%M:%S%.f", "1735300000 11:46:40.5"),
+            @"2024-12-27T11:46:40Z",
+        );
+
+        for ms in [-2_000, -1_250, -500, 0, 500, 1_735_300_000_500] {
+            let ts = Timestamp::from_millisecond(ms).unwrap();
+            let printed = ts.strftime("%s%.f").to_string();
+            assert_eq!(p("%s%.f", &printed), ts);
+        }
+
+        let (tm, len) =
+            BrokenDownTime::parse_prefix("%s%.f", "1735300000.5 GET").unwrap();
+        assert_eq!(len, 12);
+        assert_eq!(
+            tm.to_timestamp().unwrap(),
+            Timestamp::from_millisecond(1_735_300_000_500).unwrap(),
         );
     }
 
