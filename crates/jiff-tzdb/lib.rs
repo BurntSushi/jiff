@@ -84,6 +84,8 @@ correctly.
 
 #![no_std]
 
+use core::ops::Range;
+
 mod tzname;
 
 static TZIF_DATA: &[u8] = include_bytes!("concatenated-zoneinfo.dat");
@@ -122,9 +124,11 @@ pub static VERSION: &str = tzname::VERSION;
 /// assert_eq!(&data[..4], b"TZif");
 /// ```
 pub fn get(name: &str) -> Option<(&'static str, &'static [u8])> {
-    let index = index(name)?;
-    let (canonical_name, ref range) = tzname::TZNAME_TO_OFFSET[index];
-    Some((canonical_name, &TZIF_DATA[range.clone()]))
+    let index = tzname::INDEX
+        .binary_search_by(|entry| cmp_ignore_ascii_case(entry.name(), name))
+        .ok()?;
+    let entry = &tzname::INDEX[index];
+    Some((entry.name(), entry.tzif()))
 }
 
 /// Returns a list of all available time zone names bundled into this crate.
@@ -143,7 +147,7 @@ pub fn get(name: &str) -> Option<(&'static str, &'static [u8])> {
 /// Note that this number may change in subsequent releases of the Time Zone
 /// Database.
 pub fn available() -> TimeZoneNameIter {
-    TimeZoneNameIter { it: tzname::TZNAME_TO_OFFSET.iter() }
+    TimeZoneNameIter { it: tzname::INDEX.iter() }
 }
 
 /// An iterator over all time zone names embedded into this crate.
@@ -153,30 +157,64 @@ pub fn available() -> TimeZoneNameIter {
 /// This iterator is created by the [`available`] function.
 #[derive(Clone, Debug)]
 pub struct TimeZoneNameIter {
-    it: core::slice::Iter<'static, (&'static str, core::ops::Range<usize>)>,
+    it: core::slice::Iter<'static, Entry>,
 }
 
 impl Iterator for TimeZoneNameIter {
     type Item = &'static str;
 
     fn next(&mut self) -> Option<&'static str> {
-        self.it.next().map(|&(name, _)| name)
+        self.it.next().map(Entry::name)
     }
 }
 
-/// Finds the index of a matching entry in `TZNAME_TO_OFFSET`.
+/// Byte ranges into the concatenated time zone names and TZif data.
 ///
-/// If the given time zone doesn't exist, then `None` is returned.
-fn index(query_name: &str) -> Option<usize> {
-    tzname::TZNAME_TO_OFFSET
-        .binary_search_by(|(name, _)| cmp_ignore_ascii_case(name, query_name))
-        .ok()
+/// Storing a `&'static str` for each name puts a pointer in every entry.
+/// In a position-independent executable, the loader may need to adjust each
+/// pointer based on where the executable is loaded. On x86-64 Linux, the
+/// relocation record for each such pointer can itself take up 24 bytes.
+///
+/// Byte offsets into `tzname::NAMES` stay the same wherever the executable
+/// is loaded. This avoids a relocation per name and keeps each entry to 12
+/// bytes. The generator checks that the offsets fit.
+struct Entry {
+    name: Range<u16>,
+    tzif: Range<u32>,
+}
+
+impl Entry {
+    fn name(&self) -> &'static str {
+        &tzname::NAMES[self.name.start as usize..self.name.end as usize]
+    }
+
+    fn tzif(&self) -> &'static [u8] {
+        &TZIF_DATA[self.tzif.start as usize..self.tzif.end as usize]
+    }
+}
+
+// Keep showing the time zone name in `TimeZoneNameIter`'s debug output.
+impl core::fmt::Debug for Entry {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        (self.name(), &self.tzif).fmt(f)
+    }
 }
 
 /// Like std's `eq_ignore_ascii_case`, but returns a full `Ordering`.
 fn cmp_ignore_ascii_case(s1: &str, s2: &str) -> core::cmp::Ordering {
-    let it1 = s1.as_bytes().iter().map(|&b| b.to_ascii_lowercase());
-    let it2 = s2.as_bytes().iter().map(|&b| b.to_ascii_lowercase());
+    // Binary search compares the same prefixes repeatedly. In microbenchmarks
+    // this table more than made up for the cost of slicing each name.
+    static LOWER: [u8; 256] = {
+        let mut map = [0; 256];
+        let mut i = 0;
+        while i < map.len() {
+            map[i] = (i as u8).to_ascii_lowercase();
+            i += 1;
+        }
+        map
+    };
+    let it1 = s1.bytes().map(|b| LOWER[usize::from(b)]);
+    let it2 = s2.bytes().map(|b| LOWER[usize::from(b)]);
     it1.cmp(it2)
 }
 
@@ -184,22 +222,29 @@ fn cmp_ignore_ascii_case(s1: &str, s2: &str) -> core::cmp::Ordering {
 mod tests {
     use core::cmp::Ordering;
 
-    use crate::tzname::TZNAME_TO_OFFSET;
-
     use super::*;
 
     /// This is a regression test where TZ names were sorted lexicographically
     /// but case sensitively, and this could subtly break binary search.
     #[test]
     fn sorted_ascii_case_insensitive() {
-        for window in TZNAME_TO_OFFSET.windows(2) {
-            let (name1, _) = window[0];
-            let (name2, _) = window[1];
+        for window in tzname::INDEX.windows(2) {
+            let name1 = window[0].name();
+            let name2 = window[1].name();
             assert_eq!(
                 Ordering::Less,
                 cmp_ignore_ascii_case(name1, name2),
                 "{name1} should be less than {name2}",
             );
+        }
+    }
+
+    #[test]
+    fn lookup_all_names() {
+        for name in available() {
+            let (canonical, data) = get(name).unwrap();
+            assert_eq!(name, canonical);
+            assert!(data.starts_with(b"TZif"), "{name}");
         }
     }
 }
