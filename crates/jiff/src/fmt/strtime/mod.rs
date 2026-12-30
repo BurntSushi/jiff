@@ -1793,7 +1793,7 @@ impl BrokenDownTime {
     ) -> Result<Option<Date>, Error> {
         let Some(doy) = self.day_of_year else { return Ok(None) };
         Ok(Some({
-            let first = Date::new(year, 1, 1).unwrap();
+            let first = Date::new(year, 1, 1).context(E::InvalidDate)?;
             first.with().day_of_year(doy).build().context(E::InvalidDate)?
         }))
     }
