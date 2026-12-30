@@ -847,6 +847,8 @@ fn fractional_time_to_span(
     // only seconds can saturate, and when they do, our value is truly too big.
     let mut sdur = fractional_time_to_duration(unit, value, fraction)?;
 
+    // Even though we clamp each value to its limits, use the fallible
+    // setters so their panicking counterparts don't pull in error formatting.
     if unit >= Unit::Hour && !sdur.is_zero() {
         let (mut hours, rem) = sdur.as_hours_with_remainder();
         sdur = rem;
@@ -858,8 +860,7 @@ fn fractional_time_to_span(
             sdur += SignedDuration::from_hours(hours - MIN_HOURS);
             hours = MIN_HOURS;
         }
-        // OK because we just checked that our units are in range.
-        span = span.hours(hours);
+        span = span.try_hours(hours)?;
     }
     if unit >= Unit::Minute && !sdur.is_zero() {
         let (mut mins, rem) = sdur.as_mins_with_remainder();
@@ -872,8 +873,7 @@ fn fractional_time_to_span(
             sdur += SignedDuration::from_mins(mins - MIN_MINS);
             mins = MIN_MINS;
         }
-        // OK because we just checked that our units are in range.
-        span = span.minutes(mins);
+        span = span.try_minutes(mins)?;
     }
     if unit >= Unit::Second && !sdur.is_zero() {
         let (mut secs, rem) = sdur.as_secs_with_remainder();
@@ -886,8 +886,7 @@ fn fractional_time_to_span(
             sdur += SignedDuration::from_secs(secs - MIN_SECS);
             secs = MIN_SECS;
         }
-        // OK because we just checked that our units are in range.
-        span = span.seconds(secs);
+        span = span.try_seconds(secs)?;
     }
     if unit >= Unit::Millisecond && !sdur.is_zero() {
         let (mut millis, rem) = sdur.as_millis_with_remainder();
@@ -901,7 +900,7 @@ fn fractional_time_to_span(
             millis = MIN_MILLIS;
         }
         // OK because we just checked that our units are in range.
-        span = span.milliseconds(i64::try_from(millis).unwrap());
+        span = span.try_milliseconds(i64::try_from(millis).unwrap())?;
     }
     if unit >= Unit::Microsecond && !sdur.is_zero() {
         let (mut micros, rem) = sdur.as_micros_with_remainder();
@@ -915,7 +914,7 @@ fn fractional_time_to_span(
             micros = MIN_MICROS;
         }
         // OK because we just checked that our units are in range.
-        span = span.microseconds(i64::try_from(micros).unwrap());
+        span = span.try_microseconds(i64::try_from(micros).unwrap())?;
     }
     if !sdur.is_zero() {
         let nanos =
