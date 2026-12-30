@@ -6,12 +6,14 @@ use jiff::{
     tz::{AmbiguousOffset, Offset, TimeZone, TimeZoneDatabase},
     Timestamp,
 };
+use rand::{rngs::Xoshiro256PlusPlus, seq::SliceRandom, SeedableRng};
 
 use crate::benchmark;
 
 pub(super) fn define(c: &mut Criterion) {
     posix_datetime_to_offset(c);
     posix_timestamp_to_offset(c);
+    tzdb_get(c);
     tzif_bundled_datetime_to_offset(c);
     tzif_bundled_timestamp_to_offset(c);
     tzif_future_datetime_to_offset(c);
@@ -56,6 +58,27 @@ fn posix_timestamp_to_offset(c: &mut Criterion) {
                 let offset = bb(&tz).to_offset(bb(STAMP));
                 assert_eq!(offset, EXPECTED);
             })
+        });
+    }
+}
+
+/// Measures a single lookup in the bundled database, without parsing TZif
+/// data or going through Jiff's cache of parsed time zones.
+fn tzdb_get(c: &mut Criterion) {
+    const NAME: &str = "tz/tzdb_get";
+
+    // Cycle through all names and one miss in the same shuffled order for
+    // both cases. Keep shuffling and case conversion out of the timed loop.
+    let mut names: Vec<_> =
+        jiff_tzdb::available().map(str::to_owned).collect();
+    names.push("Nonexistent/Zone".to_string());
+    names.shuffle(&mut Xoshiro256PlusPlus::seed_from_u64(1001));
+    let lowercase: Vec<_> =
+        names.iter().map(|name| name.to_ascii_lowercase()).collect();
+    for (case, names) in [("canonical", names), ("lowercase", lowercase)] {
+        let mut queries = names.iter().cycle();
+        benchmark(c, format!("{NAME}/{case}/jiff"), |b| {
+            b.iter(|| jiff_tzdb::get(bb(queries.next().unwrap())))
         });
     }
 }

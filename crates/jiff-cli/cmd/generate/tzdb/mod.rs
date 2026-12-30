@@ -292,30 +292,28 @@ fn write_tzname_offsets(
     tzname_to_range: &BTreeMap<String, (String, Range<u32>)>,
 ) -> anyhow::Result<()> {
     let mut out = BufWriter::new(File::create(path)?);
+    writeln!(out, "use super::Entry;")?;
+    writeln!(out)?;
     writeln!(out, "pub(super) static VERSION: &str = {version:?};")?;
-    writeln!(out, "")?;
-    writeln!(
-        out,
-        "pub(super) static TZNAME_TO_OFFSET: &[(&str, core::ops::Range<usize>)] = &["
-    )?;
-    for (_, (tzname, range)) in tzname_to_range {
-        // There are two technically possible issues here.
-        //
-        // Firstly, `tzname` could contain `"##`, which would make it an
-        // invalid literal. But in practice, this can't really happen. And if
-        // it does, the Rust program won't be valid and we can just fix the
-        // bug in this code generator.
-        //
-        // Secondly, the offset in theory could be too big to fit into a usize.
-        // The offset calculation ensure the offset fits into 32-bits, so the
-        // only way this could fail is on a 16-bit system. But, at time of
-        // writing, Jiff specifically fails to compile on a 16-bit system. So
-        // there's no need to worry about that yet. (And it will be a problem,
-        // because the offsets exceed 2^16.)
-        let Range { start, end } = range;
-        writeln!(out, r#"    (r"{tzname}", {start}..{end}),"#).with_context(
-            || format!("failed to write time zone offset for {tzname}"),
+    writeln!(out)?;
+    writeln!(out, "pub(super) static NAMES: &str = concat!(")?;
+    for (tzname, _) in tzname_to_range.values() {
+        writeln!(out, "    {tzname:?},")?;
+    }
+    writeln!(out, ");")?;
+    writeln!(out)?;
+    writeln!(out, "pub(super) static INDEX: &[Entry] = &[")?;
+    let mut start = 0u16;
+    for (tzname, tzif) in tzname_to_range.values() {
+        let end = u16::try_from(usize::from(start) + tzname.len())
+            .with_context(|| {
+                format!("time zone name offset exceeds u16 at {tzname}")
+            })?;
+        writeln!(
+            out,
+            "    Entry {{ name: {start}..{end}, tzif: {tzif:?} }},"
         )?;
+        start = end;
     }
     writeln!(out, "];")?;
     out.flush()?;
