@@ -390,8 +390,10 @@ impl Timestamp {
     /// ```
     #[cfg(feature = "std")]
     pub fn now() -> Timestamp {
+        // Using `expect` here would pull in the formatting code for every
+        // Jiff error just to read the clock.
         Timestamp::try_from(crate::now::system_time())
-            .expect("system time is valid")
+            .unwrap_or_else(|_| panic!("system time is out of range"))
     }
 
     /// Creates a new instant in time represented as a timestamp.

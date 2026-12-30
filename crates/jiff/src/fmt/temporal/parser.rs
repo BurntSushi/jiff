@@ -574,9 +574,7 @@ impl DateTimeParser {
         let Parsed { value: has_minute, input } =
             self.parse_time_separator(input, extended);
         if !has_minute {
-            // OK because we know `hour` is in bounds and all combinations of
-            // `hour` with zeros are valid `Time` values.
-            let time = Time::new(hour, 0, 0, 0).unwrap();
+            let time = Time::new(hour, 0, 0, 0)?;
             let value = ParsedTime { time, extended };
             return Ok(Parsed { value, input });
         }
@@ -586,10 +584,7 @@ impl DateTimeParser {
         let Parsed { value: has_second, input } =
             self.parse_time_separator(input, extended);
         if !has_second {
-            // OK because we know `hour` and `minute` are in bounds and all
-            // combinations of `hour` and `minute` with zero seconds/nanos are
-            // valid `Time` values.
-            let time = Time::new(hour, minute, 0, 0).unwrap();
+            let time = Time::new(hour, minute, 0, 0)?;
             let value = ParsedTime { time, extended };
             return Ok(Parsed { value, input });
         }
@@ -600,8 +595,6 @@ impl DateTimeParser {
             parse_temporal_fraction(input)
                 .context(E::FailedFractionalSecondInTime)?;
 
-        // OK because we know that all our components are in bounds and all
-        // combinations of in-bounds components are valid `Time` values.
         let time = Time::new(
             hour,
             minute,
@@ -609,8 +602,7 @@ impl DateTimeParser {
             // OK because `parse_temporal_fraction` guarantees
             // `0..=999_999_999`.
             nanosecond.map(|n| i32::try_from(n).unwrap()).unwrap_or(0),
-        )
-        .unwrap();
+        )?;
         let value = ParsedTime { time, extended };
         Ok(Parsed { value, input })
     }
@@ -985,8 +977,7 @@ impl DateTimeParser {
             parse::split(input, 1).ok_or(E::ExpectedOneDigitWeekday)?;
         let weekday = parse::bi64::<b::WeekdayMondayOne>(weekday)
             .context(E::ParseWeekdayOneDigit)?;
-        // OK because we know `weekday` is in bounds from above.
-        let weekday = Weekday::from_monday_one_offset(weekday).unwrap();
+        let weekday = Weekday::from_monday_one_offset(weekday)?;
         Ok(Parsed { value: weekday, input })
     }
 }

@@ -90,10 +90,7 @@ impl<R: Read> ConcatenatedTzif<R> {
                 continue;
             }
 
-            // OK because `entry.name_bytes()` is equal to `query`,
-            // ignoring ASCII case. The only way this can be true is is
-            // `entry.name_bytes()` is itself valid UTF-8.
-            let name = entry.name().unwrap();
+            let name = entry.name()?;
             scratch2.clear();
             alloc(scratch2, entry.len())?;
             let start = self.header.data_offset.saturating_add(entry.start());

@@ -454,8 +454,7 @@ impl ZonedDateTime {
     #[cfg(feature = "std")]
     #[inline]
     pub fn now() -> ZonedDateTime {
-        ZonedDateTime::try_from(crate::now::system_time())
-            .expect("system time is valid")
+        Timestamp::now().to_zoned_datetime(TimeZone::system())
     }
 
     /// Creates a new `ZonedDateTime` value from a specific instant in a
