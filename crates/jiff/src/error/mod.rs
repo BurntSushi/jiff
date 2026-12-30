@@ -443,7 +443,6 @@ impl defmt::Format for Error {
 }
 
 /// The underlying kind of a [`Error`].
-#[derive(Debug)]
 #[cfg_attr(not(feature = "alloc"), derive(Clone))]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 enum ErrorKind {
@@ -489,6 +488,16 @@ enum ErrorKind {
     TzZic(self::tz::zic::Error),
     Unknown,
     ZonedDateTime(self::zoned::Error),
+}
+
+// Pretty-printing an `Error` with `{:#?}` shows the chain of causes.
+// Reuse each cause's display message here. Deriving `Debug` would pull in
+// the debug formatting code for every error kind, even for callers that
+// only use `Result::unwrap`.
+impl core::fmt::Debug for ErrorKind {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+        core::fmt::Display::fmt(self, f)
+    }
 }
 
 impl core::fmt::Display for ErrorKind {
@@ -838,6 +847,25 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "alloc")]
+    #[test]
+    fn debug_error_chain() {
+        let err = Error::from_args(format_args!("invalid day"))
+            .context(Error::from_args(format_args!("failed to parse date")));
+        assert_eq!(std::format!("{err:?}"), std::format!("{err}"));
+        insta::assert_debug_snapshot!(err, @r"
+        Error {
+            kind: failed to parse date,
+            cause: Some(
+                Error {
+                    kind: invalid day,
+                    cause: None,
+                },
+            ),
+        }
+        ");
+    }
 
     // We test that our 'Error' type is the size we expect. This isn't an API
     // guarantee, but if the size increases, we really want to make sure we
