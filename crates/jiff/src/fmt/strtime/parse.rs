@@ -341,8 +341,7 @@ impl<'f, 'i, 't> Parser<'f, 'i, 't> {
         self.inp = inp;
 
         let hour = b::Hour::check(hour).context(PE::ParseHour)?;
-        // OK because our hour is in bounds.
-        self.tm.set_hour(Some(hour)).unwrap();
+        self.tm.set_hour(Some(hour))?;
         self.bump_fmt();
         Ok(())
     }
@@ -355,8 +354,7 @@ impl<'f, 'i, 't> Parser<'f, 'i, 't> {
         self.inp = inp;
 
         let hour = b::Hour12::check(hour).context(PE::ParseHour)?;
-        // OK because our hour is in bounds.
-        self.tm.set_hour(Some(hour)).unwrap();
+        self.tm.set_hour(Some(hour))?;
         self.bump_fmt();
         Ok(())
     }
@@ -650,10 +648,7 @@ impl<'f, 'i, 't> Parser<'f, 'i, 't> {
         let (index, inp) = parse_weekday_abbrev(self.inp)?;
         self.inp = inp;
 
-        // Both are OK because 0 <= index <= 6.
-        let index = i8::try_from(index).unwrap();
-        self.tm.weekday =
-            Some(Weekday::from_sunday_zero_offset(index).unwrap());
+        self.tm.weekday = Some(Weekday::from_sunday_zero_offset(index)?);
         self.bump_fmt();
         Ok(())
     }
@@ -674,10 +669,7 @@ impl<'f, 'i, 't> Parser<'f, 'i, 't> {
             .context(PE::UnknownWeekdayAbbreviation)?;
         self.inp = inp;
 
-        // Both are OK because 0 <= index <= 6.
-        let index = i8::try_from(index).unwrap();
-        self.tm.weekday =
-            Some(Weekday::from_sunday_zero_offset(index).unwrap());
+        self.tm.weekday = Some(Weekday::from_sunday_zero_offset(index)?);
         self.bump_fmt();
         Ok(())
     }
@@ -985,9 +977,7 @@ fn parse_ampm<'i>(input: &'i [u8]) -> Result<(usize, &'i [u8]), Error> {
 /// This exists because weekday abbreviations are common and we can take
 /// advantage of the fact that they are all exactly three bytes.
 #[cfg_attr(feature = "perf-inline", inline(always))]
-fn parse_weekday_abbrev<'i>(
-    input: &'i [u8],
-) -> Result<(usize, &'i [u8]), Error> {
+fn parse_weekday_abbrev<'i>(input: &'i [u8]) -> Result<(i8, &'i [u8]), Error> {
     if input.len() < 3 {
         return Err(Error::from(PE::ExpectedWeekdayAbbreviationTooShort));
     }
