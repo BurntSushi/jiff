@@ -87,7 +87,7 @@ use crate::{
 ///
 /// The `Timestamp` type provides both `Eq` and `Ord` trait implementations
 /// to facilitate easy comparisons. When a timestamp `ts1` occurs before a
-/// timestamp `ts2`, then `dt1 < dt2`. For example:
+/// timestamp `ts2`, then `ts1 < ts2`. For example:
 ///
 /// ```
 /// use jiff::Timestamp;
