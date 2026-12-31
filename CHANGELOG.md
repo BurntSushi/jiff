@@ -1,4 +1,82 @@
-# CHANGELOG
+1.2.0 (2026-12-31)
+==================
+Enhancements:
+
+* [3ddb4ce](https://github.com/BurntSushi/jiff/commit/3ddb4ce8d5e4d0c7b59a91697b8ef5830dfa9516):
+Add system time zone lookups to `TimeZoneDatabase`.
+* [#786](https://github.com/BurntSushi/jiff/issues/786):
+Derive comparison and hash traits for jiff-diesel nullable wrappers.
+
+Bug fixes:
+
+* [#792](https://github.com/BurntSushi/jiff/issues/792):
+Include the last representable timestamp in `TimestampSeries`.
+* [#793](https://github.com/BurntSushi/jiff/issues/793):
+Quote POSIX time zone abbreviations containing digits.
+* [#794](https://github.com/BurntSushi/jiff/issues/794):
+Deserialize optional nanosecond timestamps as i128.
+* [#795](https://github.com/BurntSushi/jiff/issues/795):
+Allow offset arithmetic with durations exceeding offset bounds.
+* [#797](https://github.com/BurntSushi/jiff/issues/797):
+Make `Time::wrapping_{add,sub}` round-trip correctly.
+* [#796](https://github.com/BurntSushi/jiff/issues/796):
+`SignedDuration::system_until` rejects representable negative differences.
+* [#807](https://github.com/BurntSushi/jiff/issues/807):
+Link to RFC 9557 for the definition of Zulu time.
+* [#755](https://github.com/BurntSushi/jiff/issues/755):
+List integration crates in the README.
+* [#329](https://github.com/BurntSushi/jiff/issues/329):
+Add rustdoc search aliases for core datetime types.
+* [#810](https://github.com/BurntSushi/jiff/issues/810):
+Don't skip the latest TZiF transition when it is later than the POSIX time zone.
+* [#813](https://github.com/BurntSushi/jiff/issues/813):
+Reject PostgreSQL intervals with mixed signs.
+* [#814](https://github.com/BurntSushi/jiff/issues/814):
+Keep fractional seconds next to `%s`.
+* [#818](https://github.com/BurntSushi/jiff/issues/818):
+Update documentation to reflect actual time zone transitions yielded.
+
+Performance:
+
+* [9951395](https://github.com/BurntSushi/jiff/commit/995139536fd5bcc9bc7f83fff02a6277f6614777):
+Optimize `Ord` and `PartialOrd` for `civil::{Date, Time}`.
+* [9fb17de](https://github.com/BurntSushi/jiff/commit/9fb17debfb0e3b53f269e2c38617b327768c18fe):
+Streamline civil datetime parsing and equality.
+* [762d2cb](https://github.com/BurntSushi/jiff/commit/762d2cbbf3e7665f49684b7dff04918647a812da):
+Speed up `Date::days_in_month` and `Date::{yesterday, tomorrow}`.
+* [#803](https://github.com/BurntSushi/jiff/issues/803):
+Speed up the leap year check.
+* [699705d](https://github.com/BurntSushi/jiff/commit/699705d23743cc2c54842d0e5c39579e97b35c93):
+Fix the field layout of civil DateTime.
+* [3d0a0a1](https://github.com/BurntSushi/jiff/commit/3d0a0a17ba23c1787331bf92e2c233119fc01410):
+Add a NonZero niche to civil Date.
+* [531e6f0](https://github.com/BurntSushi/jiff/commit/531e6f0ece107db699b0a892dcd9f27c4ea5305a):
+Add a NonZero niche to civil Time.
+* [#805](https://github.com/BurntSushi/jiff/issues/805):
+Speed up ISO 8601 week date conversion.
+* [#806](https://github.com/BurntSushi/jiff/issues/806):
+Build the zoned datetime from known parts in the RFC 2822 parser.
+* [#815](https://github.com/BurntSushi/jiff/issues/815):
+Compare time zones by pointer first.
+* [#816](https://github.com/BurntSushi/jiff/issues/816):
+Compare time zones by pointer first.
+* [eee76c2](https://github.com/BurntSushi/jiff/commit/eee76c2b1481aab8fdfa9d4fb859eb5b01fe7613):
+Reuse Display when pretty-printing Jiff error kinds.
+* [56a78a3](https://github.com/BurntSushi/jiff/commit/56a78a33c3ab145a4b66878ac2dacab68d79cca5):
+Avoid linking error formatting via internal unwraps.
+* [8f3b738](https://github.com/BurntSushi/jiff/commit/8f3b738423c64e19c894275fa9e627589b98fc8c):
+Shrink the bundled time zone name index.
+* [c3003ad](https://github.com/BurntSushi/jiff/commit/c3003ad7d7ab8b758159181f801c713b91d0b2f2):
+Avoid linking error formatting when parsing a Span.
+* [ad90d98](https://github.com/BurntSushi/jiff/commit/ad90d98648a8e819f65780a57a8d8e38f54b5f5b):
+Avoid linking error formatting in strftime and strptime.
+* [#542](https://github.com/BurntSushi/jiff/issues/542):
+Avoid linking error formatting in civil time arithmetic.
+* [#542](https://github.com/BurntSushi/jiff/issues/542):
+Avoid linking range error formatting for POSIX transitions.
+* [#542](https://github.com/BurntSushi/jiff/issues/542):
+Share range error formatting across boundary types.
+
 
 1.1.1 (2026-12-08)
 ==================
