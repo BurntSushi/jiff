@@ -1090,7 +1090,7 @@ impl Time {
         let rem = sum.rem_euclid(i128::from(c::NANOS_PER_CIVIL_DAY)) as i64;
         let span = Span::new().try_days(days)?;
         // OK because of the modulus by `NANOS_PER_CIVIL_DAY`.
-        Ok((Time::from_nanosecond(rem).unwrap(), span))
+        Ok((Time::from_nanosecond(rem)?, span))
     }
 
     /// Like `overflowing_add`, but with `SignedDuration`.
@@ -1117,7 +1117,7 @@ impl Time {
         let days = b::SpanDays::check(sum.div_euclid(c::SECS_PER_CIVIL_DAY))?;
         let rem = sum.rem_euclid(c::SECS_PER_CIVIL_DAY) as i32;
         // OK because of the modulus by `SECS_PER_CIVIL_DAY`.
-        let time = Time::from_second(rem).unwrap();
+        let time = Time::from_second(rem)?;
         Ok((time, SignedDuration::from_civil_days32(days)))
     }
 
@@ -1143,7 +1143,7 @@ impl Time {
         let days = b::SpanDays::check(days)?;
         let rem = sum.rem_euclid(i128::from(c::NANOS_PER_CIVIL_DAY)) as i64;
         // OK because of the modulus by `NANOS_PER_CIVIL_DAY`.
-        let time = Time::from_nanosecond(rem).unwrap();
+        let time = Time::from_nanosecond(rem)?;
         Ok((time, SignedDuration::from_civil_days32(days)))
     }
 
