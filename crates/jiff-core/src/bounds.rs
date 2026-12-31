@@ -779,13 +779,22 @@ where
     P: core::fmt::Display,
 {
     fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
-        write!(
-            f,
-            "parameter '{what}' is not in the required range of {min}..={max}",
-            what = B::WHAT,
-            min = B::MIN,
-            max = B::MAX,
-        )
+        // Keep the formatting code out of line so we get one copy per
+        // primitive integer type instead of one per boundary type.
+        #[inline(never)]
+        fn fmt_range<T: core::fmt::Display>(
+            f: &mut core::fmt::Formatter,
+            what: &str,
+            min: T,
+            max: T,
+        ) -> core::fmt::Result {
+            write!(
+                f,
+                "parameter '{what}' is not in the required range of \
+                 {min}..={max}",
+            )
+        }
+        fmt_range(f, B::WHAT, B::MIN, B::MAX)
     }
 }
 
