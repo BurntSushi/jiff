@@ -63,7 +63,8 @@ data contains POSIX time zone strings.)
 
 use crate::{
     Timestamp,
-    civil::{Date, DateTime, Time, TimeSecond, Weekday},
+    civil::{self, Date, DateTime, Time, TimeSecond, Weekday},
+    macros::unwrapr,
     tz::{
         Abbreviation, AmbiguousOffset, AmbiguousTimestamp, Offset, OffsetInfo,
         REASONABLE_ABBREVIATION_MAX, TimeZoneId, Transition,
@@ -654,10 +655,9 @@ impl DayTime {
     /// Results outside the civil datetime range are saturated to its bounds.
     fn to_datetime(&self, year: i16, offset: Offset) -> DateTime {
         let mkmin =
-            || DateTime::from_parts(Date::new(year, 1, 1).unwrap(), Time::MIN);
-        let mkmax = || {
-            DateTime::from_parts(Date::new(year, 12, 31).unwrap(), Time::MAX)
-        };
+            || DateTime::from_parts(civil::date(year, 1, 1), Time::MIN);
+        let mkmax =
+            || DateTime::from_parts(civil::date(year, 12, 31), Time::MAX);
         let Some(date) = self.date.to_date(year) else { return mkmax() };
         // The range on `self.time` is `-604799..=604799`, and the range
         // on `offset.second` is `-93599..=93599`. Therefore, subtracting
@@ -672,7 +672,7 @@ impl DayTime {
             return if offset < 0 { mkmin() } else { mkmax() };
         };
         // OK because we just did modulo 86400 above.
-        let time = TimeSecond::new(second).unwrap().to_time();
+        let time = TimeSecond::constant(second).to_time();
         DateTime::from_parts(date, time)
     }
 }
@@ -690,10 +690,10 @@ impl Day {
                 // Parsing validates that our day is 1-365 which will always
                 // succeed for all possible year values. That is, every valid
                 // year has a December 31.
-                Some(
-                    Date::from_day_of_year_no_leap(year, day)
-                        .expect("Julian `J day` should be in bounds"),
-                )
+                Some(unwrapr!(
+                    Date::from_day_of_year_no_leap(year, day),
+                    "Julian `J day` should be in bounds",
+                ))
             }
             Day::JulianZero(day) => {
                 // OK because our value for `day` is validated to be `0..=365`,
@@ -708,8 +708,7 @@ impl Day {
                 Date::from_day_of_year(year, day + 1).ok()
             }
             Day::WeekdayOfMonth { month, week, weekday } => {
-                let first = Date::new(year, month, 1)
-                    .expect("all valid year/month combinations support day 1");
+                let first = civil::date(year, month, 1);
                 let week = if week == 5 { -1 } else { week };
                 debug_assert!(week == -1 || (1..=4).contains(&week));
                 // This is maybe non-obvious, but this will always succeed
@@ -726,11 +725,10 @@ impl Day {
                 // abstraction. So use it, god damn it. (Well, we did, and now
                 // we have a lower level IDate abstraction. But it's still
                 // an abstraction!)
-                Some(
-                    first
-                        .nth_weekday_of_month(week, weekday)
-                        .expect("nth weekday always exists"),
-                )
+                Some(unwrapr!(
+                    first.nth_weekday_of_month(week, weekday),
+                    "nth weekday always exists",
+                ))
             }
         }
     }
